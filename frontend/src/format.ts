@@ -9,16 +9,6 @@ export const STATUS_LABEL: Record<Status, string> = {
   pending: "Not checked yet",
 };
 
-// Icons pair with colour so status never relies on colour alone.
-export const STATUS_ICON: Record<Status, string> = {
-  healthy: "✓",
-  warning: "!",
-  unhealthy: "✕",
-  evicted: "⏏",
-  unreachable: "⊘",
-  pending: "…",
-};
-
 export const SEVERITY: Record<Status, number> = {
   pending: 0,
   healthy: 0,
@@ -93,3 +83,15 @@ export function ver(v: string | null | undefined): string {
 /** Natural sort so sim-vm-2 comes before sim-vm-10. */
 export const byName = (a: { name: string }, b: { name: string }) =>
   a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
+
+/** The most frequent non-empty value; ties go to the alphabetically first. */
+export function mostCommon(values: (string | null | undefined)[]): string | null {
+  const counts = new Map<string, number>();
+  for (const v of values) if (v) counts.set(v, (counts.get(v) ?? 0) + 1);
+  let best: string | null = null;
+  for (const [v, n] of counts) {
+    const bn = best ? counts.get(best)! : 0;
+    if (n > bn || (n === bn && best !== null && v < best)) best = v;
+  }
+  return best;
+}

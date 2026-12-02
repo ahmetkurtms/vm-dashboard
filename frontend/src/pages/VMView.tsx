@@ -1,30 +1,37 @@
+import { LayoutGrid, Rows3, Search, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { api, usePolling } from "../api";
+import { Donut, type Slice } from "../components/Donut";
 import { ChangesList, EventsList, HistoryStrip } from "../components/Lists";
 import { NodeCard } from "../components/NodeCard";
 import { PodDrawer } from "../components/PodDrawer";
 import { ServiceBox } from "../components/ServiceBox";
+import { ServiceList } from "../components/ServiceList";
 import { StatusBadge } from "../components/StatusBadge";
+import { usePersistent } from "../hooks";
 import { SEVERITY, timeAgo, ver } from "../format";
-import type { PodInfo, ServiceInfo } from "../types";
+import type { PodInfo, ServiceInfo, Status } from "../types";
 
 interface Props {
   clusterId: string;
   node: string;
-  onlyProblems: boolean;
   intervalMinutes: number;
   refreshKey: number;
 }
 
 type SortMode = "problems" | "name";
 
-export function VMView({ clusterId, node, onlyProblems, intervalMinutes, refreshKey }: Props) {
+export function VMView({ clusterId, node, intervalMinutes, refreshKey }: Props) {
   const detail = usePolling(() => api.vm(clusterId, node), 30_000, [clusterId, node, refreshKey]);
   const changes = usePolling(() => api.clusterChanges(clusterId), 30_000, [clusterId, refreshKey]);
   const history = usePolling(() => api.clusterHistory(clusterId), 60_000, [clusterId, refreshKey]);
+  const [storedOnlyProblems, setOnlyProblems] = usePersistent<boolean>("onlyProblems", false);
+  const onlyProblems = !!storedOnlyProblems; // older versions stored "1"/"0"
   const [namespace, setNamespace] = useState("");
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<SortMode>("problems");
+  const [podStatus, setPodStatus] = useState<Status | null>(null);
+  const [view, setView] = usePersistent<"list" | "cards">("serviceView", "list");
   const [selected, setSelected] = useState<PodInfo | null>(null);
 
   // ignore the previous VM's data while switching
@@ -45,6 +52,7 @@ export function VMView({ clusterId, node, onlyProblems, intervalMinutes, refresh
     return vm.services
       .filter((s) => !namespace || s.namespace === namespace)
       .filter((s) => !onlyProblems || rank(s) > 0 || s.pods.some((p) => p.status !== "healthy"))
+      .filter((s) => !podStatus || s.pods.some((p) => p.status === podStatus))
       .filter(
         (s) =>
           !q ||
@@ -57,7 +65,7 @@ export function VMView({ clusterId, node, onlyProblems, intervalMinutes, refresh
           ? rank(b) - rank(a) || (nsOrder[b.namespace] ?? 0) - (nsOrder[a.namespace] ?? 0) || a.name.localeCompare(b.name)
           : (nsOrder[b.namespace] ?? 0) - (nsOrder[a.namespace] ?? 0) || a.name.localeCompare(b.name),
       );
-  }, [vm, namespace, search, onlyProblems, sort, nsOrder]);
+  }, [vm, namespace, search, onlyProblems, podStatus, sort, nsOrder]);
 
   if (detail.error) return <div className="error-box">Could not load VM: {detail.error}</div>;
   if (!vm) return <p className="muted pad">Loading…</p>;
@@ -66,30 +74,34 @@ export function VMView({ clusterId, node, onlyProblems, intervalMinutes, refresh
     ? vm.services.find((s) => s.pods.some((p) => p.name === selected.name && p.namespace === selected.namespace))
     : undefined;
   const c = vm.counts;
+  const podSlices: Slice[] = [
+    { key: "healthy", label: "Running", value: c.pods - c.pods_unhealthy - c.pods_warning - c.pods_evicted, status: "healthy" },
+    { key: "warning", label: "Warning", value: c.pods_warning, status: "warning" },
+    { key: "unhealthy", label: "Unhealthy", value: c.pods_unhealthy, status: "unhealthy" },
+    { key: "evicted", label: "Evicted", value: c.pods_evicted, status: "evicted" },
+  ];
+  const meta = [
+    vm.subtitle,
+    vm.internal_ip,
+    vm.server_version && `Kubernetes ${vm.server_version}`,
+    vm.latency_ms != null && `API ${vm.latency_ms} ms`,
+    vm.checked_at && `checked ${timeAgo(vm.checked_at)}`,
+  ].filter(Boolean) as string[];
 
   return (
     <>
-      <section className={`cluster-header border-${vm.status}`}>
-        <div>
-          <a className="back" href="#/">
-            ← All VMs
-          </a>
-          <h1 className="cluster-name">{vm.name}</h1>
-          <div className="muted small">
-            {[
-              vm.subtitle,
-              vm.internal_ip,
-              vm.server_version && `Kubernetes ${vm.server_version}`,
-              vm.latency_ms != null && `API ${vm.latency_ms} ms`,
-              vm.checked_at && `checked ${timeAgo(vm.checked_at)}`,
-            ]
-              .filter(Boolean)
-              .join(" · ")}
+      <section className={`vm-header s-${vm.status}`}>
+        <div style={{ minWidth: 0 }}>
+          <h1>{vm.name}</h1>
+          <div className="meta">
+            {meta.map((m) => (
+              <span key={m}>{m}</span>
+            ))}
           </div>
         </div>
-        <div className="cluster-status">
+        <div className="vm-header-status">
           <StatusBadge status={vm.status} size="lg" />
-          <div className={`reason text-${vm.status}`}>{vm.reason}</div>
+          {vm.reason && vm.status !== "healthy" && <div className="reason">{vm.reason}</div>}
         </div>
       </section>
 
@@ -109,37 +121,29 @@ export function VMView({ clusterId, node, onlyProblems, intervalMinutes, refresh
       {vm.node_info && (
         <section className="vm-top">
           <NodeCard node={vm.node_info} metricsAvailable={vm.metrics_available} />
-          <article className="card">
-            <h3 className="card-title">Simulation project on this VM</h3>
-            <div className="vm-version">
-              <span className="muted small">Version</span>
-              <span className="version-tag big">{ver(vm.main_version)}</span>
-            </div>
-            <div className="stats five">
-              <div className="stat">
-                <div className="stat-value">{c.services}</div>
-                <div className="stat-label">services</div>
-              </div>
-              <div className="stat">
-                <div className="stat-value">{c.pods}</div>
-                <div className="stat-label">pods</div>
-              </div>
-              <div className="stat">
-                <div className={`stat-value ${c.pods_unhealthy ? "text-unhealthy" : ""}`}>{c.pods_unhealthy}</div>
-                <div className="stat-label">unhealthy pods</div>
-              </div>
-              <div className="stat">
-                <div className={`stat-value ${c.pods_warning ? "text-warning" : ""}`}>{c.pods_warning}</div>
-                <div className="stat-label">warning pods</div>
-              </div>
-              <div className="stat">
-                <div className={`stat-value ${c.pods_evicted ? "text-evicted" : ""}`}>{c.pods_evicted}</div>
-                <div className="stat-label">evicted pods</div>
-              </div>
+          <article className="panel">
+            <header className="card-head">
+              <h3 className="panel-title">
+                Workloads <span className="faint" style={{ fontWeight: 400 }}>· {c.services} services</span>
+              </h3>
+              <span className="vm-version small muted">
+                Version <span className="version-tag big">{ver(vm.main_version)}</span>
+              </span>
+            </header>
+            <div className="workloads">
+              <Donut
+                slices={podSlices}
+                centerLabel="pods"
+                unit={["pod", "pods"]}
+                selected={podStatus}
+                onSelect={(k) => setPodStatus(k as Status | null)}
+                size={170}
+                big
+              />
             </div>
             {vm.version_drift.length > 0 ? (
               <div className="version-notes small">
-                <strong>≠ Different from most VMs:</strong>
+                <strong>Different from most VMs:</strong>
                 <ul className="drift-list">
                   {vm.version_drift.map((d) => (
                     <li key={d.service}>
@@ -149,70 +153,89 @@ export function VMView({ clusterId, node, onlyProblems, intervalMinutes, refresh
                 </ul>
               </div>
             ) : (
-              <div className="muted small">✓ All services are on the same versions as the other VMs.</div>
+              <div className="small faint">All services run the same versions as the other VMs.</div>
             )}
           </article>
         </section>
       )}
 
       {vm.reachable && (
-        <>
+        <section style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <div className="section-bar">
-            <h2 className="section-title">
-              Services <span className="muted">· {services.length} of {vm.services.length}</span>
-            </h2>
-            <div className="filters">
-              <select value={sort} onChange={(e) => setSort(e.target.value as SortMode)} aria-label="Sort">
-                <option value="problems">Problems first</option>
-                <option value="name">By name</option>
-              </select>
-              <select value={namespace} onChange={(e) => setNamespace(e.target.value)} aria-label="Namespace">
+            <div className="toolbar">
+              <h2 className="section-title">
+                Services <span className="count">{services.length === vm.services.length ? vm.services.length : `${services.length} of ${vm.services.length}`}</span>
+              </h2>
+              <label className="toggle">
+                <input type="checkbox" checked={onlyProblems} onChange={(e) => setOnlyProblems(e.target.checked)} />
+                Only problems
+              </label>
+              {podStatus && (
+                <button type="button" className="chip plain" onClick={() => setPodStatus(null)} title="Clear filter">
+                  With {podSlices.find((s) => s.key === podStatus)?.label.toLowerCase()} pods <X size={13} aria-hidden />
+                </button>
+              )}
+            </div>
+            <div className="toolbar">
+              <label className="search">
+                <Search size={14} aria-hidden />
+                <input className="input" type="search" placeholder="Service, version or pod…" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Filter services" />
+              </label>
+              <select className="select" value={namespace} onChange={(e) => setNamespace(e.target.value)} aria-label="Namespace">
                 <option value="">All namespaces</option>
                 {namespaces.map((ns) => (
                   <option key={ns}>{ns}</option>
                 ))}
               </select>
-              <input
-                type="search"
-                placeholder="Filter by service, version or pod…"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                aria-label="Filter"
-              />
+              <select className="select" value={sort} onChange={(e) => setSort(e.target.value as SortMode)} aria-label="Sort">
+                <option value="problems">Sort: problems first</option>
+                <option value="name">Sort: name</option>
+              </select>
+              <div className="segmented" role="group" aria-label="Layout">
+                <button type="button" aria-pressed={view === "list"} onClick={() => setView("list")} title="List">
+                  <Rows3 size={15} aria-hidden /> List
+                </button>
+                <button type="button" aria-pressed={view === "cards"} onClick={() => setView("cards")} title="Cards">
+                  <LayoutGrid size={15} aria-hidden /> Cards
+                </button>
+              </div>
             </div>
           </div>
-          <div className="legend small muted">
-            <StatusBadge status="healthy" size="sm" /> <StatusBadge status="warning" size="sm" />{" "}
-            <StatusBadge status="unhealthy" size="sm" /> <StatusBadge status="evicted" size="sm" />
-            <span className="version-tag drift">≠ version</span> differs from most VMs. Click a pod for details.
+          {services.length > 0 && view === "list" && (
+            <ServiceList services={services} fleetVersions={vm.fleet_versions} onPodClick={setSelected} onlyProblems={onlyProblems} />
+          )}
+          {services.length > 0 && view !== "list" && (
+            <section className="grid services-grid">
+              {services.map((s) => (
+                <ServiceBox key={s.id} service={s} usualVersion={vm.fleet_versions[s.id]} onPodClick={setSelected} onlyProblems={onlyProblems} />
+              ))}
+            </section>
+          )}
+          {services.length === 0 && (
+            <div className="panel empty-inline">{onlyProblems ? "No problems in any service." : "No services match."}</div>
+          )}
+          <div className="small faint">
+            {view === "list" ? "Click a service to see its pods, or a pod square for its details." : "Click a pod for its details."} A dashed outline marks an evicted pod; an amber version differs from most VMs.
           </div>
-          <section className="grid services-grid">
-            {services.map((s) => (
-              <ServiceBox
-                key={s.id}
-                service={s}
-                usualVersion={vm.fleet_versions[s.id]}
-                onPodClick={setSelected}
-                onlyProblems={onlyProblems}
-              />
-            ))}
-            {services.length === 0 && (
-              <p className="muted">{onlyProblems ? "No problems in any service." : "No services match."}</p>
-            )}
-          </section>
-        </>
+        </section>
       )}
 
       <section className="two-col">
         <div className="panel">
-          <h2 className="section-title">
-            Warning events <span className="muted">· last {intervalMinutes} min</span>
-          </h2>
+          <div className="panel-head">
+            <h2 className="panel-title">
+              Warning events <span className="faint" style={{ fontWeight: 400 }}>· last {intervalMinutes} min</span>
+            </h2>
+          </div>
           <EventsList events={vm.events} windowMinutes={intervalMinutes} />
         </div>
         <div className="panel">
-          <h2 className="section-title">Recent changes{vm.shared_cluster ? ` (cluster ${vm.cluster_name})` : ""}</h2>
-          <ChangesList changes={changes.data ?? []} />
+          <div className="panel-head">
+            <h2 className="panel-title">Recent changes{vm.shared_cluster ? ` · cluster ${vm.cluster_name}` : ""}</h2>
+          </div>
+          <div className="list scroll">
+            <ChangesList changes={changes.data ?? []} />
+          </div>
         </div>
       </section>
 

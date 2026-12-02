@@ -1,8 +1,11 @@
+import { ChevronRight, Clock, FlaskConical, Plus, RefreshCw, Server, Settings } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, usePolling } from "./api";
-import { clockTime, timeAgo, timeUntil } from "./format";
 import { AddVMDialog } from "./components/AddVMDialog";
+import { timeAgo, timeUntil } from "./format";
+import { useTheme } from "./hooks";
 import { OverviewPage } from "./pages/Overview";
+import { SettingsPage } from "./pages/Settings";
 import { VMView } from "./pages/VMView";
 
 function useHashRoute(): string {
@@ -27,19 +30,21 @@ function useNow(everyMs = 1000): number {
 export default function App() {
   const hash = useHashRoute();
   const now = useNow();
+  const [theme, setTheme] = useTheme();
   const overview = usePolling(api.overview, 30_000);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const [refreshError, setRefreshError] = useState<string | null>(null);
-  const [onlyProblems, setOnlyProblems] = useState(() => localStorage.getItem("onlyProblems") === "1");
   const [adding, setAdding] = useState(false);
-
-  useEffect(() => localStorage.setItem("onlyProblems", onlyProblems ? "1" : "0"), [onlyProblems]);
 
   const match = hash.match(/^#\/vm\/([^/]+)\/([^/]+)$/);
   const clusterId = match ? decodeURIComponent(match[1]) : null;
   const node = match ? decodeURIComponent(match[2]) : null;
+  const onSettings = hash === "#/settings";
   const o = overview.data;
+  const activeKey = clusterId && node ? `${clusterId}/${node}` : null;
+  const activeVM = o?.vms.find((v) => v.key === activeKey);
+  const crumb = activeKey ? activeVM?.name ?? node : onSettings ? "Settings" : null;
 
   async function refresh() {
     setRefreshing(true);
@@ -58,64 +63,75 @@ export default function App() {
   const busy = refreshing || o?.running;
 
   return (
-    <div className="app">
+    <div className="main">
       <header className="topbar">
-        <a className="brand" href="#/">
+        <a className="brand" href="#/" title="All VMs">
           <span className="brand-mark" aria-hidden>
-            ▣
+            <Server size={17} />
           </span>
           VM Dashboard
         </a>
-        <div className="topbar-info">
-          {o && (
-            <>
-              <span title={o.last_run_at ?? ""}>
-                Last check <strong>{o.last_run_at ? `${clockTime(o.last_run_at)} (${timeAgo(o.last_run_at, now)})` : "–"}</strong>
-              </span>
-              <span>
-                Next in <strong>{o.running ? "running…" : timeUntil(o.next_run_at, now)}</strong>
-                <span className="muted"> · every {o.interval_minutes} min</span>
-              </span>
-            </>
-          )}
-        </div>
+        {crumb && (
+          <h1 className="page-title">
+            <ChevronRight size={16} className="crumb-sep" aria-hidden />
+            <span className="ellipsis" title={crumb ?? ""}>
+              {crumb}
+            </span>
+          </h1>
+        )}
+        {o && (
+          <span className="check-info" title={o.last_run_at ?? ""}>
+            <Clock size={15} aria-hidden />
+            {o.running ? "Checking now…" : `Checked ${timeAgo(o.last_run_at, now)} · next in ${timeUntil(o.next_run_at, now)}`}
+          </span>
+        )}
         <div className="topbar-actions">
-          <label className="toggle">
-            <input type="checkbox" checked={onlyProblems} onChange={(e) => setOnlyProblems(e.target.checked)} />
-            Only problems
-          </label>
+          <a className={`btn ${onSettings ? "active" : ""}`} href="#/settings" title="Settings" aria-current={onSettings ? "page" : undefined}>
+            <Settings size={16} aria-hidden /> Settings
+          </a>
           <button
             className="btn"
             onClick={() => setAdding(true)}
             disabled={!o || o.demo}
             title={o?.demo ? "Not available with demo data" : "Add VMs from a kubeconfig file or pasted text"}
           >
-            + Add VM
+            <Plus size={16} aria-hidden /> Add VM
           </button>
-          <button className="btn primary" onClick={refresh} disabled={!!busy}>
-            {busy ? "Checking…" : clusterId ? "Check this VM now" : "Check all VMs now"}
-          </button>
+          {!onSettings && (
+            <button className="btn primary" onClick={refresh} disabled={!!busy}>
+              <RefreshCw size={15} className={busy ? "spin" : undefined} aria-hidden />
+              {busy ? "Checking…" : clusterId ? "Check this VM" : "Check all VMs"}
+            </button>
+          )}
         </div>
       </header>
 
       {o?.demo && (
         <div className="demo-banner" role="note">
-          Demo data: a simulated fleet, not your real VMs. Start without <code>--demo</code> to see your clusters.
+          <FlaskConical size={14} aria-hidden /> Demo data: a simulated fleet. Start without <code>--demo</code> to see your clusters.
         </div>
       )}
       <main className="content">
         {overview.error && <div className="error-box">Cannot reach the dashboard backend: {overview.error}</div>}
         {refreshError && <div className="error-box">Check failed: {refreshError}</div>}
-        {clusterId && node ? (
+        {onSettings ? (
+          <SettingsPage
+            theme={theme}
+            setTheme={setTheme}
+            onSaved={() => {
+              overview.reload();
+              setRefreshKey((k) => k + 1);
+            }}
+          />
+        ) : clusterId && node ? (
           <VMView
             clusterId={clusterId}
             node={node}
-            onlyProblems={onlyProblems}
             intervalMinutes={o?.interval_minutes ?? 15}
             refreshKey={refreshKey + (o?.last_run_at ? Date.parse(o.last_run_at) : 0)}
           />
         ) : (
-          <OverviewPage overview={o} onlyProblems={onlyProblems} onAddVM={() => setAdding(true)} key={refreshKey} />
+          <OverviewPage overview={o} onAddVM={() => setAdding(true)} key={refreshKey} />
         )}
       </main>
       {adding && (

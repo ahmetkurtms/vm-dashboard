@@ -1,3 +1,4 @@
+import { Check, Minus, X } from "lucide-react";
 import { useEffect } from "react";
 import { age, bytes, clockTime, cores, ver } from "../format";
 import type { PodInfo, ServiceInfo } from "../types";
@@ -28,7 +29,7 @@ export function PodDrawer({ pod, service, onClose }: Props) {
             <h2 className="drawer-title">{pod.name}</h2>
           </div>
           <button className="btn ghost" onClick={onClose} aria-label="Close">
-            ✕
+            <X size={18} aria-hidden />
           </button>
         </header>
 
@@ -94,7 +95,7 @@ export function PodDrawer({ pod, service, onClose }: Props) {
                   {c.state}
                   {c.reason ? ` (${c.reason})` : ""}
                 </td>
-                <td>{c.ready ? "✓ yes" : "✕ no"}</td>
+                <td>{c.ready ? <span className="text-healthy"><Check size={13} aria-hidden /> yes</span> : <span className="text-unhealthy"><Minus size={13} aria-hidden /> no</span>}</td>
                 <td className="num">{c.restarts}</td>
                 <td>{c.last_termination_reason ?? "–"}</td>
               </tr>

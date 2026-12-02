@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
+from typing import Any
 
 import yaml
 from pydantic import BaseModel, Field
@@ -54,8 +56,13 @@ def apply_extra_path(settings: Settings) -> None:
         os.environ["PATH"] = os.pathsep.join(add + current)
 
 
+def config_file_path(path: str | os.PathLike | None = None) -> Path:
+    """The config.yaml in use: --config, else $VMDASH_CONFIG, else the repo root's config.yaml."""
+    return Path(path or os.environ.get("VMDASH_CONFIG") or DEFAULT_CONFIG_PATH)
+
+
 def load_settings(path: str | os.PathLike | None = None) -> Settings:
-    path = Path(path or os.environ.get("VMDASH_CONFIG") or DEFAULT_CONFIG_PATH)
+    path = config_file_path(path)
     raw: dict = {}
     if path.exists():
         with open(path, encoding="utf-8") as fh:
@@ -69,3 +76,32 @@ def load_settings(path: str | os.PathLike | None = None) -> Settings:
     settings.kubeconfig_dir = os.path.expandvars(os.path.expanduser(settings.kubeconfig_dir))
     apply_extra_path(settings)
     return settings
+
+
+NEW_CONFIG_HEADER = "# VM Dashboard settings. Changed from the Settings page; see config.example.yaml for every option.\n"
+
+
+def save_config_values(path: Path, updates: dict[str, Any]) -> None:
+    """Writes the given top-level keys into config.yaml and keeps everything else, comments included.
+
+    A key's block (its line plus the indented / list lines under it) is replaced in place; keys that
+    are not in the file yet are added at the end. The file is replaced atomically.
+    """
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else NEW_CONFIG_HEADER.splitlines()
+    for key, value in updates.items():
+        block = yaml.safe_dump({key: value}, default_flow_style=False, sort_keys=False, allow_unicode=True)
+        new = block.rstrip("\n").splitlines()
+        start = next((i for i, line in enumerate(lines) if re.match(rf"^{re.escape(key)}\s*:", line)), None)
+        if start is None:
+            if lines and lines[-1].strip():
+                lines.append("")
+            lines.extend(new)
+            continue
+        end = start + 1
+        while end < len(lines) and lines[end][:1] in (" ", "\t", "-"):
+            end += 1
+        lines[start:end] = new
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    os.replace(tmp, path)

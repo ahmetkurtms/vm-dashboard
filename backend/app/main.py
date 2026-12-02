@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from fastapi.staticfiles import StaticFiles
 
-from .config import DATA_DIR, FRONTEND_DIST, Settings, load_settings
+from .config import DATA_DIR, FRONTEND_DIST, Settings, config_file_path, load_settings, save_config_values
 from .kubeconfigs import MAX_BYTES, KubeconfigCheck, inspect_kubeconfig, save_kubeconfig
 from .models import ClusterSnapshot
 from .scheduler import Monitor
@@ -31,14 +31,35 @@ class KubeconfigIn(BaseModel):
     display_name: Optional[str] = Field(None, max_length=100)
 
 
+class SettingsIn(BaseModel):
+    """Settings that can be changed from the Settings page. Paths (kubeconfigs, extra_path) are not here on
+    purpose: they decide which files are read and which login programs run, so they stay in config.yaml."""
+
+    model_config = {"extra": "forbid"}
+    interval_minutes: Optional[float] = Field(None, gt=0, le=1440)
+    history_days: Optional[float] = Field(None, gt=0, le=365)
+    request_timeout_seconds: Optional[float] = Field(None, gt=0, le=600)
+    auth_plugin_timeout_seconds: Optional[float] = Field(None, gt=0, le=3600)
+    pending_grace_minutes: Optional[float] = Field(None, ge=0, le=1440)
+    usage_warning_percent: Optional[float] = Field(None, gt=0, le=100)
+    max_parallel_clusters: Optional[int] = Field(None, ge=1, le=64)
+    exclude_namespaces: Optional[list[str]] = Field(None, max_length=500)
+    display_names: Optional[dict[str, str]] = None  # cluster id -> name; "" resets to the default name
+
+
+EDITABLE = list(SettingsIn.model_fields)
+
+
 # Fields of a VM detail that the overview does not need.
 DETAIL_ONLY = {"services", "events", "node_info", "fleet_versions", "partial_errors", "duration_ms", "shared_cluster"}
 
 
 def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True, demo: bool = False,
-               local_only: bool = True) -> FastAPI:
-    """local_only: the app listens on 127.0.0.1. Only then can kubeconfigs be added from the browser."""
-    settings = settings or load_settings()
+               local_only: bool = True, config_path: Optional[str] = None) -> FastAPI:
+    """local_only: the app listens on 127.0.0.1. Only then can kubeconfigs be added and settings saved
+    from the browser. config_path: the config.yaml the Settings page writes to."""
+    settings = settings or load_settings(config_path)
+    config_file = config_file_path(config_path)
 
     if demo:
         from .demo import DemoFleet
@@ -145,6 +166,71 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
     def all_changes(since: Optional[str] = None, limit: int = Query(100, le=2000)):
         names = {c.id: c.name for c in monitor.clusters}
         return [dict(c.model_dump(), cluster_name=names.get(c.cluster_id, c.cluster_id)) for c in store.changes(None, since, limit)]
+
+    # ---- settings page
+
+    def settings_view() -> dict:
+        namespaces: set[str] = set(settings.exclude_namespaces)
+        clusters = []
+        for ref in monitor.clusters:
+            snap = store.latest(ref.id)
+            if snap:
+                namespaces.update(s.namespace for s in snap.services)
+            custom = settings.display_names.get(ref.id) or settings.display_names.get(ref.context) or ""
+            clusters.append({"id": ref.id, "context": ref.context, "name": ref.name, "display_name": custom})
+        return {
+            "demo": demo,
+            "can_save": local_only and not demo,
+            "config_path": str(config_file),
+            "values": {k: getattr(settings, k) for k in EDITABLE},
+            "namespaces": sorted(namespaces),
+            "clusters": clusters,
+            "read_only": {
+                "kubeconfigs": [] if demo else settings.kubeconfigs,
+                "extra_path": settings.extra_path,
+                "kubeconfig_dir": settings.kubeconfig_dir,
+            },
+        }
+
+    @app.get("/api/settings")
+    def get_settings() -> dict:
+        return settings_view()
+
+    @app.put("/api/settings")
+    def put_settings(body: SettingsIn, request: Request) -> dict:
+        """Applies the changes right away. With real clusters they are also saved to config.yaml;
+        with demo data they last until the app restarts."""
+        if not local_only:
+            raise HTTPException(403, "Settings can only be changed when the app listens on 127.0.0.1.")
+        if not request.headers.get("content-type", "").startswith("application/json"):
+            raise HTTPException(415, "Send the settings as JSON.")
+        updates = body.model_dump(exclude_none=True)
+        if "exclude_namespaces" in updates:
+            updates["exclude_namespaces"] = sorted({n.strip() for n in updates["exclude_namespaces"] if n.strip()})
+        if "display_names" in updates:
+            names = dict(settings.display_names)
+            refs = {r.id: r for r in monitor.clusters}
+            for cid, name in updates["display_names"].items():
+                ref = refs.get(cid)
+                if ref is None:
+                    raise HTTPException(400, f"Unknown VM: {cid}")
+                names.pop(ref.context, None)  # one entry per VM, keyed by its id
+                names.pop(cid, None)
+                if name.strip():
+                    names[cid] = name.strip()[:100]
+            updates["display_names"] = names
+        Settings(**{**settings.model_dump(), **updates})  # validates the combination
+        for key, value in updates.items():
+            if key == "interval_minutes":
+                monitor.reschedule(value)
+            else:
+                setattr(settings, key, value)
+        if "display_names" in updates:
+            monitor.rediscover()
+        if updates and not demo:
+            save_config_values(config_file, updates)
+            log.info("settings saved to %s: %s", config_file, ", ".join(updates))
+        return dict(settings_view(), saved=bool(updates) and not demo)
 
     # ---- adding VMs from a kubeconfig
 

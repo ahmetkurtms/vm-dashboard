@@ -1,3 +1,4 @@
+import { Ban, Check, X } from "lucide-react";
 import { age, bytes, cores } from "../format";
 import type { NodeInfo } from "../types";
 import { Meter } from "./Meter";
@@ -14,50 +15,50 @@ function conditionLabel(type: string, ok: boolean): string {
 
 export function NodeCard({ node, metricsAvailable }: { node: NodeInfo; metricsAvailable: boolean }) {
   return (
-    <article className={`card node-card border-${node.status}`}>
+    <article className="panel">
       <header className="card-head">
         <div className="card-title-wrap">
-          <h3 className="card-title" title={node.name}>
-            <span className="kind-tag">VM</span> {node.name}
+          <h3 className="panel-title ellipsis" title={node.name}>
+            Node <span className="muted" style={{ fontWeight: 500 }}>{node.name}</span>
           </h3>
-          <div className="muted small">
-            {node.roles.length ? node.roles.join(", ") : "worker"} · {node.internal_ip ?? "no IP"} · up {age(node.created_at)}
+          <div className="facts-row" style={{ marginTop: 3 }}>
+            <span>{node.roles.length ? node.roles.join(", ") : "worker"}</span>
+            <span>{node.internal_ip ?? "no IP"}</span>
+            <span>up {age(node.created_at)}</span>
           </div>
         </div>
         <StatusBadge status={node.status} />
       </header>
-      {node.reason && <div className={`reason text-${node.status}`}>{node.reason}</div>}
 
       <ul className="conditions">
         {node.conditions.map((c) => (
           <li key={c.type} className={c.ok ? "cond ok" : "cond bad"} title={`${c.type}=${c.status}${c.message ? `: ${c.message}` : ""}`}>
-            <span aria-hidden>{c.ok ? "✓" : "✕"}</span> {conditionLabel(c.type, c.ok)}
+            {c.ok ? <Check size={14} strokeWidth={2.5} aria-hidden /> : <X size={14} strokeWidth={2.5} aria-hidden />}
+            {conditionLabel(c.type, c.ok)}
           </li>
         ))}
-        {node.unschedulable && <li className="cond warn">! Cordoned</li>}
+        {node.unschedulable && (
+          <li className="cond warn" title="New pods are not scheduled on this node">
+            <Ban size={12} strokeWidth={2.5} aria-hidden /> Cordoned
+          </li>
+        )}
       </ul>
 
       {metricsAvailable ? (
         <div className="meters">
-          <Meter
-            label="CPU"
-            percent={node.cpu_percent}
-            detail={`${cores(node.cpu_usage_millicores)} of ${cores(node.cpu_capacity_millicores)}`}
-          />
-          <Meter
-            label="Memory"
-            percent={node.memory_percent}
-            detail={`${bytes(node.memory_usage_bytes)} of ${bytes(node.memory_capacity_bytes)}`}
-          />
+          <Meter label="CPU" percent={node.cpu_percent} detail={`${cores(node.cpu_usage_millicores)} of ${cores(node.cpu_capacity_millicores)}`} />
+          <Meter label="Memory" percent={node.memory_percent} detail={`${bytes(node.memory_usage_bytes)} of ${bytes(node.memory_capacity_bytes)}`} />
         </div>
       ) : (
-        <div className="muted small">
-          CPU/memory unavailable (metrics-server not installed) · {cores(node.cpu_capacity_millicores)},{" "}
+        <div className="small faint">
+          CPU / memory usage unavailable (metrics-server not installed) · capacity {cores(node.cpu_capacity_millicores)},{" "}
           {bytes(node.memory_capacity_bytes)}
         </div>
       )}
-      <footer className="muted small">
-        {node.pod_count} pods · kubelet {node.kubelet_version ?? "?"}
+      <footer className="facts-row">
+        <span>{node.pod_count} pods</span>
+        <span>kubelet {node.kubelet_version ?? "?"}</span>
+        {node.os_image && <span>{node.os_image}</span>}
       </footer>
     </article>
   );

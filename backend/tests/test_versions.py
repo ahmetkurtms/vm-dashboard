@@ -1,4 +1,4 @@
-from app.versions import image_tag, most_common, pod_version, workload_version
+from app.versions import image_tag, majority, most_common, pod_version, workload_version
 
 
 def test_image_tag():
@@ -33,3 +33,11 @@ def test_most_common():
     assert most_common(["2.4.1", "2.4.1", "2.3.8", None]) == "2.4.1"
     assert most_common([None]) is None
     assert most_common(["b", "a"]) == "a"  # ties are stable
+
+
+def test_majority_needs_a_clear_leader():
+    assert majority(["2.4.1", "2.4.1", "2.3.8", None]) == "2.4.1"
+    assert majority(["b", "a"]) is None  # 2 VMs on 2 versions: neither is "the usual"
+    assert majority(["a", "a", "b", "b", "c"]) is None
+    assert majority([None]) is None
+    assert majority(["a"]) == "a"
