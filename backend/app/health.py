@@ -1,0 +1,318 @@
+"""Health rules. Pure functions over raw Kubernetes JSON (as `kubectl get -o json` returns it)."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Iterable, Optional
+
+from .models import ContainerInfo, NodeCondition, NodeInfo, PodInfo, ServiceInfo
+from .versions import pod_version
+
+SEVERITY = {"healthy": 0, "pending": 0, "evicted": 1, "warning": 1, "unhealthy": 2, "unreachable": 3}
+
+# Container "waiting" reasons that mean the pod is broken, not just starting.
+BAD_WAITING_REASONS = {
+    "CrashLoopBackOff",
+    "ImagePullBackOff",
+    "ErrImagePull",
+    "InvalidImageName",
+    "CreateContainerConfigError",
+    "CreateContainerError",
+    "RunContainerError",
+    "ErrImageNeverPull",
+}
+BAD_TERMINATED_REASONS = {"OOMKilled", "Error", "ContainerCannotRun", "DeadlineExceeded"}
+PRESSURE_CONDITIONS = {"MemoryPressure", "DiskPressure", "PIDPressure", "NetworkUnavailable"}
+
+
+def worst(statuses: Iterable[str], default: str = "healthy") -> str:
+    result = default
+    for s in statuses:
+        if SEVERITY.get(s, 0) > SEVERITY.get(result, 0):
+            result = s
+    return result
+
+
+# ---------------------------------------------------------------- quantities
+
+_BIN = {"Ki": 2**10, "Mi": 2**20, "Gi": 2**30, "Ti": 2**40, "Pi": 2**50, "Ei": 2**60}
+_DEC = {"n": 1e-9, "u": 1e-6, "m": 1e-3, "": 1, "k": 1e3, "K": 1e3, "M": 1e6, "G": 1e9, "T": 1e12, "P": 1e15, "E": 1e18}
+
+
+def parse_quantity(q: Optional[str]) -> Optional[float]:
+    """Kubernetes quantity ("250m", "1Gi", "128974848", "1e3") to a float in base units."""
+    if q is None:
+        return None
+    q = str(q).strip()
+    if not q:
+        return None
+    for suffix, mult in _BIN.items():
+        if q.endswith(suffix):
+            return float(q[: -len(suffix)]) * mult
+    try:
+        return float(q)  # plain number or exponent form
+    except ValueError:
+        pass
+    suffix = q[-1]
+    if suffix in _DEC:
+        try:
+            return float(q[:-1]) * _DEC[suffix]
+        except ValueError:
+            return None
+    return None
+
+
+def cpu_millicores(q: Optional[str]) -> Optional[float]:
+    v = parse_quantity(q)
+    return None if v is None else v * 1000
+
+
+# ---------------------------------------------------------------- time
+
+def parse_time(ts: Optional[str]) -> Optional[datetime]:
+    if not ts:
+        return None
+    try:
+        return datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+# ---------------------------------------------------------------- pods
+
+def _containers(pod: dict) -> list[ContainerInfo]:
+    st = pod.get("status") or {}
+    out: list[ContainerInfo] = []
+    for init, key in ((True, "initContainerStatuses"), (False, "containerStatuses")):
+        for cs in st.get(key) or []:
+            state = cs.get("state") or {}
+            name, detail = next(iter(state.items()), ("unknown", {}))
+            detail = detail or {}
+            last_term = ((cs.get("lastState") or {}).get("terminated") or {}).get("reason")
+            out.append(
+                ContainerInfo(
+                    name=cs.get("name", "?"),
+                    init=init,
+                    ready=bool(cs.get("ready")),
+                    restarts=int(cs.get("restartCount") or 0),
+                    state=name,
+                    reason=detail.get("reason"),
+                    message=detail.get("message"),
+                    last_termination_reason=last_term,
+                )
+            )
+    return out
+
+
+def classify_pod(
+    pod: dict,
+    now: Optional[datetime] = None,
+    prev_restarts: Optional[int] = None,
+    pending_grace_minutes: float = 5,
+) -> PodInfo:
+    now = now or utcnow()
+    meta = pod.get("metadata") or {}
+    spec = pod.get("spec") or {}
+    st = pod.get("status") or {}
+    phase = st.get("phase")
+    containers = _containers(pod)
+    main = [c for c in containers if not c.init]
+    restarts = sum(c.restarts for c in containers)
+    total = len(spec.get("containers") or []) or len(main)
+    ready_count = sum(1 for c in main if c.ready)
+    created = meta.get("creationTimestamp")
+
+    status, reason, message = "healthy", None, None
+
+    def set_(s: str, r: Optional[str], m: Optional[str] = None) -> None:
+        nonlocal status, reason, message
+        if SEVERITY[s] > SEVERITY[status] or (status == "healthy" and reason is None):
+            status, reason, message = s, r, m
+
+    if phase == "Failed" and st.get("reason") == "Evicted":
+        status, reason, message = "evicted", "Evicted", st.get("message")
+    elif phase == "Failed":
+        status, reason, message = "unhealthy", st.get("reason") or "Failed", st.get("message")
+    elif phase == "Succeeded":
+        status, reason = "healthy", "Completed"
+    elif phase == "Unknown":
+        status, reason, message = "unhealthy", "Unknown", st.get("message") or "Node lost contact with the pod"
+    else:
+        for c in containers:
+            if c.state == "waiting" and c.reason in BAD_WAITING_REASONS:
+                set_("unhealthy", c.reason, c.message)
+            elif c.state == "terminated" and c.reason in BAD_TERMINATED_REASONS and not c.init:
+                set_("unhealthy", c.reason, c.message)
+        if status == "healthy":
+            age_min = None
+            ct = parse_time(created)
+            if ct:
+                age_min = (now - ct).total_seconds() / 60
+            if meta.get("deletionTimestamp"):
+                set_("warning", "Terminating")
+            elif phase == "Pending":
+                why = _pending_reason(st, containers)
+                if age_min is None or age_min >= pending_grace_minutes:
+                    set_("warning", why or "Pending", _pending_message(st))
+                else:
+                    reason = f"Starting ({why})" if why else "Starting"
+            elif phase == "Running" and total and ready_count < total:
+                set_("warning", "NotReady", f"{ready_count}/{total} containers ready")
+        if status == "healthy" and prev_restarts is not None and restarts > prev_restarts:
+            n = restarts - prev_restarts
+            oom = next((c for c in containers if c.last_termination_reason == "OOMKilled"), None)
+            if oom:
+                set_("warning", "OOMKilled", f"Container {oom.name} was OOMKilled; {n} restart(s) since last check")
+            else:
+                set_("warning", "Restarted", f"{n} restart(s) since last check")
+
+    if status == "healthy" and reason is None:
+        reason = phase or "Running"
+    version, images = pod_version(pod)
+
+    return PodInfo(
+        name=meta.get("name", "?"),
+        namespace=meta.get("namespace", "default"),
+        node=spec.get("nodeName"),
+        phase=phase,
+        status=status,
+        reason=reason,
+        message=message,
+        restarts=restarts,
+        ready_containers=ready_count,
+        total_containers=total,
+        created_at=created,
+        containers=containers,
+        version=version,
+        images=images,
+    )
+
+
+def _pending_reason(st: dict, containers: list[ContainerInfo]) -> Optional[str]:
+    for cond in st.get("conditions") or []:
+        if cond.get("type") == "PodScheduled" and cond.get("status") == "False":
+            return cond.get("reason") or "Unschedulable"
+    for c in containers:
+        if c.state == "waiting" and c.reason:
+            return c.reason
+    return None
+
+
+def _pending_message(st: dict) -> Optional[str]:
+    for cond in st.get("conditions") or []:
+        if cond.get("status") == "False" and cond.get("message"):
+            return cond["message"]
+    return st.get("message")
+
+
+# ---------------------------------------------------------------- services
+
+def classify_service(svc: ServiceInfo) -> ServiceInfo:
+    """Sets status/reason/evicted_count on a workload from its pods and replica counts."""
+    evicted = [p for p in svc.pods if p.status == "evicted"]
+    active = [p for p in svc.pods if p.status != "evicted"]
+    svc.evicted_count = len(evicted)
+
+    if svc.kind in ("CronJob", "Job"):
+        # Old failed runs should not keep a CronJob red forever: judge it by its newest pod.
+        newest = max(active, key=lambda p: p.created_at or "", default=None)
+        status = newest.status if newest else "healthy"
+        reason = (newest.reason if newest and status != "healthy" else None) or (
+            "Last run completed" if newest and newest.phase == "Succeeded" else None
+        )
+    else:
+        status = worst(p.status for p in active)
+        bad = [p for p in active if p.status == status and status != "healthy"]
+        reason = f"{len(bad)} pod(s) {bad[0].reason}" if bad else None
+
+    if svc.desired is not None and svc.ready is not None:
+        if svc.desired > 0 and svc.ready == 0:
+            status, reason = "unhealthy", f"0/{svc.desired} ready"
+        elif svc.ready < svc.desired:
+            if SEVERITY[status] < SEVERITY["warning"]:
+                status = "warning"
+            reason = f"{svc.ready}/{svc.desired} ready" + (f", {reason}" if reason else "")
+        elif svc.desired == 0 and not active:
+            reason = reason or "Scaled to 0"
+
+    svc.status = status
+    svc.reason = reason
+    return svc
+
+
+# ---------------------------------------------------------------- nodes
+
+def classify_node(
+    node: dict,
+    usage: Optional[dict] = None,
+    usage_warning_percent: float = 90,
+) -> NodeInfo:
+    meta = node.get("metadata") or {}
+    spec = node.get("spec") or {}
+    st = node.get("status") or {}
+    labels = meta.get("labels") or {}
+    roles = sorted(k.split("/", 1)[1] for k in labels if k.startswith("node-role.kubernetes.io/") and "/" in k)
+
+    conditions: list[NodeCondition] = []
+    status, reason = "healthy", None
+    for c in st.get("conditions") or []:
+        ctype, cstat = c.get("type"), c.get("status")
+        if ctype == "Ready":
+            ok = cstat == "True"
+            if not ok:
+                status, reason = "unhealthy", "NotReady" if cstat == "False" else "Unknown (node not reporting)"
+        elif ctype in PRESSURE_CONDITIONS:
+            ok = cstat != "True"
+            if not ok and status == "healthy":
+                status, reason = "warning", ctype
+        else:
+            ok = True
+        conditions.append(
+            NodeCondition(type=ctype or "?", status=cstat or "?", reason=c.get("reason"), message=c.get("message"), ok=ok)
+        )
+    if not any(c.type == "Ready" for c in conditions):
+        status, reason = "unhealthy", "No Ready condition reported"
+
+    alloc = st.get("allocatable") or st.get("capacity") or {}
+    cpu_cap = cpu_millicores(alloc.get("cpu"))
+    mem_cap = parse_quantity(alloc.get("memory"))
+    cpu_use = mem_use = cpu_pct = mem_pct = None
+    if usage:
+        u = usage.get("usage") or {}
+        cpu_use = cpu_millicores(u.get("cpu"))
+        mem_use = parse_quantity(u.get("memory"))
+        if cpu_use is not None and cpu_cap:
+            cpu_pct = round(100 * cpu_use / cpu_cap, 1)
+        if mem_use is not None and mem_cap:
+            mem_pct = round(100 * mem_use / mem_cap, 1)
+        for label, pct in (("High CPU", cpu_pct), ("High memory", mem_pct)):
+            if pct is not None and pct >= usage_warning_percent and status == "healthy":
+                status, reason = "warning", f"{label} ({pct:.0f}%)"
+
+    if spec.get("unschedulable") and status == "healthy":
+        reason = "Cordoned"
+
+    ip = next((a.get("address") for a in st.get("addresses") or [] if a.get("type") == "InternalIP"), None)
+    info = st.get("nodeInfo") or {}
+    return NodeInfo(
+        name=meta.get("name", "?"),
+        status=status,
+        reason=reason,
+        roles=roles,
+        internal_ip=ip,
+        kubelet_version=info.get("kubeletVersion"),
+        os_image=info.get("osImage"),
+        created_at=meta.get("creationTimestamp"),
+        unschedulable=bool(spec.get("unschedulable")),
+        conditions=conditions,
+        cpu_capacity_millicores=cpu_cap,
+        memory_capacity_bytes=mem_cap,
+        cpu_usage_millicores=cpu_use,
+        memory_usage_bytes=mem_use,
+        cpu_percent=cpu_pct,
+        memory_percent=mem_pct,
+    )

@@ -1,0 +1,78 @@
+from fastapi.testclient import TestClient
+
+from app.config import Settings
+from app.demo import DemoFleet
+from app.grouping import group_services
+from app.health import classify_node, classify_pod
+from app.main import create_app
+from app.models import ClusterSnapshot
+from app.vms import add_drift, fleet_versions, vms_of
+
+from .factories import NOW, node, pod
+
+SETTINGS = Settings(kubeconfigs=[])
+
+
+def _demo_vms():
+    fleet = DemoFleet(NOW)
+    out = {}
+    for ref in fleet.refs():
+        [vm] = vms_of(fleet.collect(ref, SETTINGS, None, at=NOW), detail=True)
+        out[vm.name] = vm
+    fleet_map = fleet_versions(list(out.values()))
+    for vm in out.values():
+        add_drift(vm, vm.services, fleet_map)
+    return out
+
+
+def test_demo_fleet_scenarios():
+    vms = _demo_vms()
+    assert len(vms) == 10
+    assert vms["sim-vm-01"].status == "healthy" and vms["sim-vm-01"].counts.services == 18
+    assert vms["sim-vm-03"].counts.pods_evicted == 3 and "MemoryPressure" in vms["sim-vm-03"].bad_conditions
+    assert vms["sim-vm-06"].status == "unreachable" and vms["sim-vm-06"].services == []
+    assert vms["sim-vm-10"].reason.startswith("Cordoned")
+
+    physics = next(s for s in vms["sim-vm-04"].services if s.name == "physics-engine")
+    assert physics.status == "unhealthy" and physics.version == "2.5.0-rc1"
+    assert physics.pod_versions == ["2.4.1", "2.5.0-rc1"]
+
+    # drift: vm-04 runs a different physics-engine, vm-07 an older project everywhere
+    assert [(d.service, d.version, d.usual) for d in vms["sim-vm-04"].version_drift] == [
+        ("simulation/physics-engine", "2.5.0-rc1", "2.4.1")]
+    assert vms["sim-vm-07"].main_version == "2.3.8" and len(vms["sim-vm-07"].version_drift) == 13
+    assert vms["sim-vm-01"].version_drift == []
+
+
+def test_multi_node_cluster_splits_into_vms():
+    raw = [
+        pod("web-a", owner=("ReplicaSet", "web-1"), node="vm1"),
+        pod("web-b", owner=("ReplicaSet", "web-1"), node="vm2", phase="Failed", reason="Evicted", containers=[]),
+        pod("db-0", owner=("StatefulSet", "db"), node="vm2"),
+        pod("stuck", owner=("StatefulSet", "queue"), node=None, phase="Pending", containers=[], age_min=30),
+    ]
+    pairs = [(p, classify_pod(p, now=NOW)) for p in raw]
+    snap = ClusterSnapshot(
+        id="c", name="Cluster", context="c", checked_at=NOW.isoformat(), status="healthy", reachable=True,
+        nodes=[classify_node(node("vm1")), classify_node(node("vm2"))],
+        services=group_services(pairs, {}, {}),
+    )
+    vm1, vm2 = vms_of(snap, detail=True)
+    assert (vm1.name, vm1.subtitle, vm1.key) == ("vm1", "in cluster Cluster", "c/vm1")
+    names = lambda vm: {s.name: [p.name for p in s.pods] for s in vm.services}  # noqa: E731
+    assert names(vm1) == {"web-1": ["web-a"], "queue": ["stuck"]}
+    assert names(vm2) == {"web-1": ["web-b"], "db": ["db-0"], "queue": ["stuck"]}
+    assert vm2.counts.pods_evicted == 1 and vm1.counts.pods_evicted == 0
+
+
+def test_demo_api(tmp_path):
+    settings = Settings(kubeconfigs=[], db_path=str(tmp_path / "x.db"))
+    with TestClient(create_app(settings, start_scheduler=False, demo=True)) as api:
+        ov = api.get("/api/overview").json()
+        assert ov["demo"] is True and len(ov["vms"]) == 10
+        assert "services" not in ov["vms"][0]
+        vm = api.get("/api/vms/sim-vm-04/sim-vm-04").json()
+        assert vm["fleet_versions"]["simulation/Deployment/physics-engine"] == "2.4.1"
+        assert len(api.get("/api/clusters/sim-vm-03/history").json()) >= 95  # 24 h of 15-min checks
+        assert any(c["new_status"] == "evicted" for c in api.get("/api/clusters/sim-vm-03/changes").json())
+        assert api.post("/api/refresh").json() == {"checked": 10}

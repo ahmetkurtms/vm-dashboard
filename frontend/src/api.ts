@@ -1,0 +1,67 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { AddKubeconfigResult, Change, HistoryPoint, KubeconfigCheck, Overview, VMDetail } from "./types";
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, init);
+  if (!res.ok) {
+    let detail = `${res.status} ${res.statusText}`;
+    try {
+      const body = await res.json();
+      if (body?.detail) detail = String(body.detail);
+    } catch {
+      /* not JSON */
+    }
+    throw new Error(detail);
+  }
+  return res.json() as Promise<T>;
+}
+
+const json = (body: unknown): RequestInit => ({
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
+
+export const api = {
+  overview: () => request<Overview>("/api/overview"),
+  vm: (clusterId: string, node: string) =>
+    request<VMDetail>(`/api/vms/${encodeURIComponent(clusterId)}/${encodeURIComponent(node)}`),
+  clusterChanges: (id: string) => request<Change[]>(`/api/clusters/${encodeURIComponent(id)}/changes?limit=300`),
+  clusterHistory: (id: string, hours = 24) =>
+    request<HistoryPoint[]>(`/api/clusters/${encodeURIComponent(id)}/history?hours=${hours}`),
+  changes: () => request<Change[]>("/api/changes?limit=50"),
+  checkKubeconfig: (content: string) =>
+    request<KubeconfigCheck>("/api/kubeconfigs/check", json({ content })),
+  addKubeconfig: (content: string, displayName?: string) =>
+    request<AddKubeconfigResult>("/api/kubeconfigs", json({ content, display_name: displayName || null })),
+  refresh: (cluster?: string) =>
+    request<{ checked: number }>(`/api/refresh${cluster ? `?cluster=${encodeURIComponent(cluster)}` : ""}`, {
+      method: "POST",
+    }),
+};
+
+/** Fetches `load` now and every `everyMs`; `reload()` fetches again immediately. */
+export function usePolling<T>(load: () => Promise<T>, everyMs: number, deps: unknown[] = []) {
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const loadRef = useRef(load);
+  loadRef.current = load;
+
+  const reload = useCallback(async () => {
+    try {
+      setData(await loadRef.current());
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }, []);
+
+  useEffect(() => {
+    reload();
+    const t = setInterval(reload, everyMs);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [everyMs, reload, ...deps]);
+
+  return { data, error, reload };
+}

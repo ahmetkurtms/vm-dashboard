@@ -1,0 +1,210 @@
+// Mirrors backend/app/models.py
+
+export type Status = "healthy" | "warning" | "unhealthy" | "evicted" | "unreachable" | "pending";
+
+export interface ContainerInfo {
+  name: string;
+  init: boolean;
+  ready: boolean;
+  restarts: number;
+  state: string;
+  reason: string | null;
+  message: string | null;
+  last_termination_reason: string | null;
+}
+
+export interface PodInfo {
+  name: string;
+  namespace: string;
+  node: string | null;
+  phase: string | null;
+  status: Status;
+  reason: string | null;
+  message: string | null;
+  restarts: number;
+  ready_containers: number;
+  total_containers: number;
+  created_at: string | null;
+  containers: ContainerInfo[];
+  cpu_millicores: number | null;
+  memory_bytes: number | null;
+  version: string | null;
+  images: string[];
+}
+
+export interface ServiceInfo {
+  id: string;
+  namespace: string;
+  kind: string;
+  name: string;
+  desired: number | null;
+  ready: number | null;
+  status: Status;
+  reason: string | null;
+  evicted_count: number;
+  version: string | null;
+  images: string[];
+  pod_versions: string[];
+  pods: PodInfo[];
+}
+
+export interface NodeCondition {
+  type: string;
+  status: string;
+  reason: string | null;
+  message: string | null;
+  ok: boolean;
+}
+
+export interface NodeInfo {
+  name: string;
+  status: Status;
+  reason: string | null;
+  roles: string[];
+  internal_ip: string | null;
+  kubelet_version: string | null;
+  os_image: string | null;
+  created_at: string | null;
+  unschedulable: boolean;
+  conditions: NodeCondition[];
+  cpu_capacity_millicores: number | null;
+  memory_capacity_bytes: number | null;
+  cpu_usage_millicores: number | null;
+  memory_usage_bytes: number | null;
+  cpu_percent: number | null;
+  memory_percent: number | null;
+  pod_count: number;
+}
+
+export interface WarningEvent {
+  namespace: string | null;
+  object_kind: string | null;
+  object_name: string | null;
+  reason: string | null;
+  message: string | null;
+  count: number;
+  last_seen: string | null;
+}
+
+export interface Counts {
+  nodes: number;
+  nodes_unhealthy: number;
+  nodes_warning: number;
+  services: number;
+  services_unhealthy: number;
+  services_warning: number;
+  pods: number;
+  pods_unhealthy: number;
+  pods_warning: number;
+  pods_evicted: number;
+  warning_events: number;
+}
+
+export interface ClusterSnapshot {
+  id: string;
+  name: string;
+  context: string;
+  checked_at: string;
+  duration_ms: number | null;
+  status: Status;
+  reason: string | null;
+  reachable: boolean;
+  latency_ms: number | null;
+  server_version: string | null;
+  error: string | null;
+  metrics_available: boolean;
+  partial_errors: string[];
+  counts: Counts;
+  nodes: NodeInfo[];
+  services: ServiceInfo[];
+  events: WarningEvent[];
+}
+
+export interface VersionDrift {
+  service: string;
+  version: string | null;
+  usual: string;
+}
+
+/** One VM (Kubernetes node). For an unreachable cluster, node is null. */
+export interface VMSummary {
+  key: string; // "<cluster_id>/<node or _>"
+  cluster_id: string;
+  cluster_name: string;
+  node: string | null;
+  name: string;
+  subtitle: string | null;
+  status: Status;
+  reason: string | null;
+  error: string | null;
+  checked_at: string | null;
+  reachable: boolean;
+  latency_ms: number | null;
+  server_version: string | null;
+  metrics_available: boolean;
+  internal_ip: string | null;
+  cpu_percent: number | null;
+  memory_percent: number | null;
+  bad_conditions: string[];
+  counts: Counts;
+  main_version: string | null;
+  version_drift: VersionDrift[];
+}
+
+export interface VMDetail extends VMSummary {
+  node_info: NodeInfo | null;
+  services: ServiceInfo[];
+  events: WarningEvent[];
+  partial_errors: string[];
+  duration_ms: number | null;
+  fleet_versions: Record<string, string>; // service id -> version most VMs run
+  shared_cluster: boolean;
+}
+
+export interface Overview {
+  demo: boolean;
+  interval_minutes: number;
+  last_run_at: string | null;
+  next_run_at: string | null;
+  running: boolean;
+  kubeconfig_sources: string[];
+  vms: VMSummary[];
+}
+
+export interface Change {
+  cluster_id: string;
+  cluster_name?: string;
+  checked_at: string;
+  kind: "cluster" | "node" | "service" | "pod";
+  name: string;
+  old_status: string | null;
+  new_status: Status;
+  reason: string | null;
+}
+
+export interface HistoryPoint {
+  checked_at: string;
+  status: Status;
+}
+
+export interface KubeconfigContext {
+  context: string;
+  cluster: string | null;
+  server: string | null;
+  user: string | null;
+  auth: string;
+  namespace: string | null;
+}
+
+export interface KubeconfigCheck {
+  ok: boolean;
+  errors: string[];
+  warnings: string[];
+  contexts: KubeconfigContext[];
+  exec_commands: string[];
+}
+
+export interface AddKubeconfigResult {
+  file: string;
+  vms: { key: string; cluster_id: string; node: string | null; name: string; status: Status; reason: string | null; error: string | null }[];
+}

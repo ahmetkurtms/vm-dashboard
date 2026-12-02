@@ -1,0 +1,17 @@
+# local config and data (kubeconfig paths, history DB)
+config.yaml
+data/
+
+# python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# frontend
+node_modules/
+frontend/dist/
+
+# kubeconfig files dropped into the app folder (contain credentials)
+kubeconfigs/*
+!kubeconfigs/README.md

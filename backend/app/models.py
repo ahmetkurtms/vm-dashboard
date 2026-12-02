@@ -1,0 +1,139 @@
+"""Shapes of a cluster snapshot. Stored as JSON in SQLite and returned by the API."""
+
+from __future__ import annotations
+
+from typing import Literal, Optional
+
+from pydantic import BaseModel, Field
+
+# One status vocabulary for everything, so the UI can colour it the same way.
+#   healthy | warning | unhealthy | evicted (pods only) | unreachable (clusters only) | pending (not checked yet)
+Status = Literal["healthy", "warning", "unhealthy", "evicted", "unreachable", "pending"]
+
+
+class ContainerInfo(BaseModel):
+    name: str
+    init: bool = False
+    ready: bool = False
+    restarts: int = 0
+    state: str = "unknown"  # running | waiting | terminated | unknown
+    reason: Optional[str] = None
+    message: Optional[str] = None
+    last_termination_reason: Optional[str] = None
+
+
+class PodInfo(BaseModel):
+    name: str
+    namespace: str
+    node: Optional[str] = None
+    phase: Optional[str] = None
+    status: Status
+    reason: Optional[str] = None
+    message: Optional[str] = None
+    restarts: int = 0
+    ready_containers: int = 0
+    total_containers: int = 0
+    created_at: Optional[str] = None
+    containers: list[ContainerInfo] = Field(default_factory=list)
+    cpu_millicores: Optional[float] = None
+    memory_bytes: Optional[float] = None
+    version: Optional[str] = None
+    images: list[str] = Field(default_factory=list)
+
+
+class ServiceInfo(BaseModel):
+    id: str  # namespace/Kind/name
+    namespace: str
+    kind: str
+    name: str
+    desired: Optional[int] = None
+    ready: Optional[int] = None
+    status: Status
+    reason: Optional[str] = None
+    evicted_count: int = 0
+    version: Optional[str] = None  # version label, else main image tag
+    images: list[str] = Field(default_factory=list)
+    pod_versions: list[str] = Field(default_factory=list)  # distinct versions of its non-evicted pods
+    pods: list[PodInfo] = Field(default_factory=list)
+
+
+class NodeCondition(BaseModel):
+    type: str
+    status: str
+    reason: Optional[str] = None
+    message: Optional[str] = None
+    ok: bool
+
+
+class NodeInfo(BaseModel):
+    name: str
+    status: Status
+    reason: Optional[str] = None
+    roles: list[str] = Field(default_factory=list)
+    internal_ip: Optional[str] = None
+    kubelet_version: Optional[str] = None
+    os_image: Optional[str] = None
+    created_at: Optional[str] = None
+    unschedulable: bool = False
+    conditions: list[NodeCondition] = Field(default_factory=list)
+    cpu_capacity_millicores: Optional[float] = None
+    memory_capacity_bytes: Optional[float] = None
+    cpu_usage_millicores: Optional[float] = None
+    memory_usage_bytes: Optional[float] = None
+    cpu_percent: Optional[float] = None
+    memory_percent: Optional[float] = None
+    pod_count: int = 0
+
+
+class WarningEvent(BaseModel):
+    namespace: Optional[str] = None
+    object_kind: Optional[str] = None
+    object_name: Optional[str] = None
+    reason: Optional[str] = None
+    message: Optional[str] = None
+    count: int = 1
+    last_seen: Optional[str] = None
+
+
+class Counts(BaseModel):
+    nodes: int = 0
+    nodes_unhealthy: int = 0
+    nodes_warning: int = 0
+    services: int = 0
+    services_unhealthy: int = 0
+    services_warning: int = 0
+    pods: int = 0
+    pods_unhealthy: int = 0
+    pods_warning: int = 0
+    pods_evicted: int = 0
+    warning_events: int = 0
+
+
+class ClusterSnapshot(BaseModel):
+    id: str
+    name: str
+    context: str
+    checked_at: str
+    duration_ms: Optional[int] = None
+    status: Status
+    reason: Optional[str] = None
+    reachable: bool = False
+    latency_ms: Optional[int] = None
+    server_version: Optional[str] = None
+    error: Optional[str] = None
+    metrics_available: bool = False
+    partial_errors: list[str] = Field(default_factory=list)
+    counts: Counts = Field(default_factory=Counts)
+    nodes: list[NodeInfo] = Field(default_factory=list)
+    services: list[ServiceInfo] = Field(default_factory=list)
+    events: list[WarningEvent] = Field(default_factory=list)
+
+
+class Change(BaseModel):
+    cluster_id: str
+    checked_at: str
+    kind: str  # cluster | node | service | pod
+    name: str
+    old_status: Optional[str] = None
+    new_status: str
+    reason: Optional[str] = None

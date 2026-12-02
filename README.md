@@ -1,2 +1,165 @@
 # vm-dashboard
-Custom VM Dashboard
+
+A small web app that shows the health of the VMs and Kubernetes clusters we run, without opening a
+Kubernetes desktop client. It reads ordinary kubeconfig files and runs a read-only check every
+15 minutes.
+
+- **Main page:** one card per VM, with its status, CPU/memory, the project version it runs, and counts of
+  unhealthy, warning and **evicted** pods. Cards are flagged when a VM runs a service at a different version
+  from most other VMs.
+- **VM page:**
+  - **The VM:** its conditions (Ready, memory/disk/PID pressure) and CPU/memory usage.
+  - **Services:** one box per Deployment, StatefulSet, DaemonSet or CronJob, showing its **version**, with
+    every pod of that service inside, coloured by health. Evicted pods are purple with a dashed border.
+    A box is flagged when its version differs from most VMs, or when its pods run different versions
+    (for example a rollout that is stuck).
+  - **Warning events** from the last check window, and **recent changes** (for example "pod X
+    evicted at 14:15").
+  - Click a pod for details: its version, image, reason, message, containers and restarts.
+- **Add VM:** add VMs from the app by uploading a kubeconfig file or pasting its text.
+- **History:** every check is kept in SQLite (`data/dashboard.db`) for 7 days, and a 24-hour
+  status strip appears on each VM page.
+
+It runs locally and listens on `127.0.0.1` only. Kubeconfig contents never leave the backend.
+
+## Requirements
+
+- Python 3.10+ and Node.js 18+ (Node is only needed to build the UI)
+- Network access from this machine to each cluster's API server
+- **Any auth plugin your kubeconfigs use.** If a kubeconfig's `users:` entry has an `exec:` block
+  (for example `command: kubectl` with `args: [oidc-login, ...]`), that program must be installed and
+  on PATH. For `kubectl oidc-login` you need both:
+  - `kubectl` (https://kubernetes.io/docs/tasks/tools/)
+  - the kubelogin plugin (`kubectl krew install oidc-login`, or download `kubectl-oidc_login` from
+    https://github.com/int128/kubelogin/releases and put it on PATH)
+
+  If they live somewhere that is not on PATH, list that folder under `extra_path:` in `config.yaml`.
+  If a plugin is missing or fails, the VM shows as *Unreachable* with "Auth plugin problem" and the
+  plugin's own error message, for example "kubectl plugin 'oidc-login' is not installed".
+
+  How login plugins run:
+  - The plugin's error output is always captured, and it never prompts in the console window.
+  - VMs that share a login share one token, reused until it expires. So `kubectl oidc-login` asks you to
+    log in in the browser once, not once per VM.
+  - A login that hangs is stopped after `auth_plugin_timeout_seconds` (default 120).
+  - kubelogin's browser login listens on port 8000 by default, which this app also uses. kubelogin then
+    falls back to port 18000. If your identity provider only allows `localhost:8000` as a redirect, run
+    the app on another port: `start.bat --port 8080`.
+
+## Quick start (Windows)
+
+1. Double-click `start.bat`, or run it from a terminal. The first run creates the Python
+   environment and builds the UI.
+2. Open http://127.0.0.1:8000.
+3. Click **+ Add VM**, then upload the VM's kubeconfig file or paste its text. The app shows which VMs
+   the kubeconfig adds and how each one logs in, then saves it and checks those VMs right away.
+
+The first check runs at startup. After that it runs every 15 minutes, or whenever you press
+**Check all VMs now** / **Check this VM now**.
+
+**Just looking?** Double-click `start-demo.bat` (or run `start.bat --demo`). It shows a simulated fleet
+of 10 VMs running the same simulation project, some with problems (evictions, a bad rollout, disk
+pressure, one VM down, one on an older version), with 24 hours of history. It needs no clusters, and
+adding VMs is turned off in demo mode.
+
+## Adding VMs
+
+- **From the app:** use **+ Add VM**. Each context in the kubeconfig becomes one VM. If the kubeconfig
+  has a single context, you can give the VM a display name.
+- **By hand:** drop kubeconfig files into the `kubeconfigs/` folder. New files are picked up at the
+  next check.
+
+Either way, the files stay on this computer in `kubeconfigs/`, which git ignores. To remove a VM,
+delete its file from that folder.
+
+Things to know about adding from the browser:
+
+- Checking a pasted or uploaded kubeconfig only reads it. Nothing runs, and nothing is saved until you
+  click **Add**.
+- If the kubeconfig logs in by running a program (an `exec:` entry such as `kubectl oidc-login`), the
+  dialog says which program. That program runs on this computer at every check, just as it would for
+  kubectl, so only add kubeconfigs from people you trust.
+- Adding is only allowed when the app listens on `127.0.0.1`, and only from the dashboard page itself.
+  Requests from other websites or other hostnames are refused.
+
+## Manual setup (any OS)
+
+```bash
+# backend
+python -m venv backend/.venv
+backend/.venv/Scripts/pip install -r backend/requirements.txt      # Linux/macOS: backend/.venv/bin/pip
+
+# UI
+cd frontend && npm install && npm run build && cd ..
+
+# run
+cd backend && .venv/Scripts/python -m app        # --port 8000 --config ../config.yaml
+```
+
+## Configuration
+
+Copy `config.example.yaml` to `config.yaml`. Every setting is optional.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `interval_minutes` | 15 | How often the check runs |
+| `history_days` | 7 | How long history is kept |
+| `request_timeout_seconds` | 10 | Per-request timeout to each API server |
+| `kubeconfigs` | `kubeconfigs/`, `$KUBECONFIG`, `~/.kube/config` | Files or folders to read |
+| `kubeconfig_dir` | `kubeconfigs/` | Where **+ Add VM** saves files. Always read, even when not listed above |
+| `extra_path` | – | Folders added to PATH for exec auth plugins |
+| `auth_plugin_timeout_seconds` | 120 | How long a login plugin may run, for example while you finish a browser login |
+| `exclude_namespaces` | – | Namespaces to ignore completely |
+| `display_names` | – | Friendlier names, keyed by cluster id or context name. These override names set in the app |
+| `pending_grace_minutes` | 5 | A pod Pending for longer than this is flagged |
+| `usage_warning_percent` | 90 | A VM above this CPU or memory % is flagged |
+
+The kubeconfig list is re-read on every check, so a new file in `kubeconfigs/` shows up at the next
+check. You still need to restart the app after changing `config.yaml`.
+
+## How health is decided
+
+| Thing | Unhealthy (red ✕) | Warning (amber !) | Evicted (purple) |
+|---|---|---|---|
+| **Pod** | CrashLoopBackOff, ImagePullBackOff/ErrImagePull, CreateContainerConfigError, OOMKilled now, phase Failed or Unknown | Pending longer than 5 min, Running but not Ready, Terminating, restarted since the last check (noting OOMKilled) | `phase=Failed`, `reason=Evicted` |
+| **Service** | Worst pod is unhealthy, or 0 of N replicas ready | Fewer ready replicas than desired, or a pod has a warning | Evicted pods appear as an "N evicted" badge. They don't turn the service red when its replacement pods are healthy |
+| **VM (node)** | NotReady, or not reporting | Memory/Disk/PID pressure, NetworkUnavailable, CPU or memory ≥ 90% | – |
+| **Cluster** | Worst VM or service; **Unreachable** if the API or auth fails | | |
+
+- **CronJobs and Jobs** are judged by their newest pod, so an old failed run doesn't stay red forever.
+- **Versions** come from the `app.kubernetes.io/version` (or `version`) label if there is one, otherwise
+  from the main container's image tag (`registry/app:2.4.1` gives 2.4.1). A service's "usual" version is the
+  one most VMs run.
+- **CPU/memory usage** needs metrics-server in the cluster. Without it the VM cards say "metrics
+  unavailable" and everything else still works.
+
+## Permissions
+
+The check only reads (`get`/`list`): nodes, pods, events, ReplicaSets, Deployments, StatefulSets,
+DaemonSets, Jobs and CronJobs, plus `metrics.k8s.io` for usage. If your user can't list something
+(for example cluster-wide events), that cluster shows a note and the rest still works.
+
+## Command line
+
+```bash
+cd backend
+.venv/Scripts/python -m app.collect --problems    # one check, print every non-healthy VM/service/pod
+.venv/Scripts/python -m app.collect --json        # full snapshot as JSON
+```
+
+## Development
+
+```bash
+cd backend && .venv/Scripts/pip install -r requirements-dev.txt && .venv/Scripts/python -m pytest
+cd frontend && npm run dev     # UI with hot reload on :5173, proxies /api to the backend on :8000
+```
+
+| Path | What it does |
+|---|---|
+| `backend/app/clusters.py` | Finds kubeconfig contexts and builds API clients |
+| `backend/app/collector.py` | The read-only API calls |
+| `backend/app/health.py` | Pure health rules (unit-tested) |
+| `backend/app/grouping.py` | Maps each pod to its owning workload |
+| `backend/app/store.py` | SQLite history and the change log |
+| `backend/app/scheduler.py` | The 15-minute job |
+| `backend/app/main.py` | The API, which also serves `frontend/dist` |

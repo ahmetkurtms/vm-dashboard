@@ -1,0 +1,95 @@
+import type { Status } from "./types";
+
+export const STATUS_LABEL: Record<Status, string> = {
+  healthy: "Healthy",
+  warning: "Warning",
+  unhealthy: "Unhealthy",
+  evicted: "Evicted",
+  unreachable: "Unreachable",
+  pending: "Not checked yet",
+};
+
+// Icons pair with colour so status never relies on colour alone.
+export const STATUS_ICON: Record<Status, string> = {
+  healthy: "✓",
+  warning: "!",
+  unhealthy: "✕",
+  evicted: "⏏",
+  unreachable: "⊘",
+  pending: "…",
+};
+
+export const SEVERITY: Record<Status, number> = {
+  pending: 0,
+  healthy: 0,
+  evicted: 1,
+  warning: 1,
+  unhealthy: 2,
+  unreachable: 3,
+};
+
+export const isProblem = (s: Status) => SEVERITY[s] > 0;
+
+export function timeAgo(iso: string | null | undefined, now = Date.now()): string {
+  if (!iso) return "never";
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return "–";
+  const s = Math.round((now - t) / 1000);
+  if (s < 0) return timeUntil(iso, now);
+  if (s < 45) return "just now";
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  if (h < 48) return `${h} h ago`;
+  return `${Math.round(h / 24)} days ago`;
+}
+
+export function timeUntil(iso: string | null | undefined, now = Date.now()): string {
+  if (!iso) return "–";
+  const s = Math.max(0, Math.round((Date.parse(iso) - now) / 1000));
+  const m = Math.floor(s / 60);
+  return m > 0 ? `${m}m ${String(s % 60).padStart(2, "0")}s` : `${s}s`;
+}
+
+export function age(iso: string | null | undefined, now = Date.now()): string {
+  if (!iso) return "–";
+  const s = Math.max(0, (now - Date.parse(iso)) / 1000);
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h`;
+  return `${Math.floor(s / 86400)}d`;
+}
+
+export function clockTime(iso: string | null | undefined): string {
+  if (!iso) return "–";
+  const d = new Date(iso);
+  const sameDay = d.toDateString() === new Date().toDateString();
+  return d.toLocaleString(undefined, sameDay ? { hour: "2-digit", minute: "2-digit" } : {
+    month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+  });
+}
+
+export function bytes(n: number | null | undefined): string {
+  if (n == null) return "–";
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+  let i = 0;
+  while (n >= 1024 && i < units.length - 1) {
+    n /= 1024;
+    i++;
+  }
+  return `${n < 10 && i > 0 ? n.toFixed(1) : Math.round(n)} ${units[i]}`;
+}
+
+export function cores(milli: number | null | undefined): string {
+  if (milli == null) return "–";
+  return milli < 1000 ? `${Math.round(milli)}m` : `${(milli / 1000).toFixed(milli < 10000 ? 1 : 0)} cores`;
+}
+
+/** "2.4.1" -> "v2.4.1"; leaves "v1.8.1", "latest", digests alone. */
+export function ver(v: string | null | undefined): string {
+  if (!v) return "–";
+  return /^\d/.test(v) ? `v${v}` : v;
+}
+
+/** Natural sort so sim-vm-2 comes before sim-vm-10. */
+export const byName = (a: { name: string }, b: { name: string }) =>
+  a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });

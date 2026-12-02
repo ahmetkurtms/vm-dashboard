@@ -1,0 +1,42 @@
+# Copy this file to config.yaml and adjust.
+# Every context in every kubeconfig file becomes one cluster on the dashboard.
+
+# How often the health check runs.
+interval_minutes: 15
+
+# How long check history is kept (SQLite, in data/dashboard.db).
+history_days: 7
+
+# Timeout for each Kubernetes API request, per cluster.
+request_timeout_seconds: 10
+
+# Kubeconfig files or folders. Folders are scanned for every file inside.
+# If this list is empty or missing, the app uses its own kubeconfigs/ folder,
+# then $KUBECONFIG, then ~/.kube/config (whichever exist).
+kubeconfigs:
+  # - ./kubeconfigs
+  # - C:/Users/me/.kube/config
+
+# Kubeconfigs that log in through an exec plugin (e.g. `kubectl oidc-login`,
+# aws, gke-gcloud-auth-plugin) need that program on PATH. If it is installed
+# somewhere that is not on PATH, list its folder here.
+extra_path: []
+  # - C:/tools/kubectl
+
+# How long a login plugin may run (e.g. while you finish a browser login).
+auth_plugin_timeout_seconds: 120
+
+# Namespaces to hide completely (their pods and services are not checked).
+exclude_namespaces: []
+  # - kube-system
+
+# Optional friendlier names. The key is the cluster id shown in the URL
+# (or the context name); the value is the name to display.
+display_names: {}
+  # my-context: "Production VM 1"
+
+# A Pending pod is only flagged after it has been pending this long.
+pending_grace_minutes: 5
+
+# A node is flagged when its CPU or memory usage is above this percentage.
+usage_warning_percent: 90

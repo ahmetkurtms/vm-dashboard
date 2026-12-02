@@ -1,0 +1,208 @@
+"""FastAPI app: JSON API under /api, and the built React UI at /."""
+
+from __future__ import annotations
+
+import logging
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Optional
+from urllib.parse import urlparse
+
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel, Field
+from fastapi.staticfiles import StaticFiles
+
+from .config import DATA_DIR, FRONTEND_DIST, Settings, load_settings
+from .kubeconfigs import MAX_BYTES, KubeconfigCheck, inspect_kubeconfig, save_kubeconfig
+from .models import ClusterSnapshot
+from .scheduler import Monitor
+from .store import Store
+from .vms import NO_NODE, VMDetail, add_drift, fleet_versions, vms_of
+
+log = logging.getLogger(__name__)
+
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "testserver"}  # testserver: FastAPI's TestClient
+
+
+class KubeconfigIn(BaseModel):
+    content: str = Field(max_length=MAX_BYTES)
+    display_name: Optional[str] = Field(None, max_length=100)
+
+
+# Fields of a VM detail that the overview does not need.
+DETAIL_ONLY = {"services", "events", "node_info", "fleet_versions", "partial_errors", "duration_ms", "shared_cluster"}
+
+
+def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True, demo: bool = False,
+               local_only: bool = True) -> FastAPI:
+    """local_only: the app listens on 127.0.0.1. Only then can kubeconfigs be added from the browser."""
+    settings = settings or load_settings()
+
+    if demo:
+        from .demo import DemoFleet
+
+        db = Path(settings.db_path).with_name("demo.db") if settings.db_path != ":memory:" else None
+        db = db or DATA_DIR / "demo.db"
+        for suffix in ("", "-wal", "-shm"):
+            Path(f"{db}{suffix}").unlink(missing_ok=True)
+        settings = settings.model_copy(update={"db_path": str(db)})
+        fleet = DemoFleet()
+        store = Store(settings.db_path)
+        fleet.seed_history(store, settings)
+        monitor = Monitor(settings, store, fleet.refs, fleet.collect)
+    else:
+        store = Store(settings.db_path)
+        monitor = Monitor(settings, store)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        log.info("watching %d cluster(s)%s", len(monitor.clusters), " (demo data)" if demo else f" from {settings.kubeconfigs}")
+        if start_scheduler:
+            monitor.start()
+        yield
+        monitor.stop()
+        store.close()
+
+    app = FastAPI(title="VM Dashboard", lifespan=lifespan)
+    app.state.monitor = monitor
+    app.state.store = store
+
+    @app.middleware("http")
+    async def same_origin_only(request: Request, call_next):
+        """Blocks other websites from driving this local app (CSRF) and DNS-rebinding hosts.
+        Matters because an added kubeconfig can run a program (its exec login plugin)."""
+        if local_only:
+            host = (request.url.hostname or "").strip("[]")
+            if host not in LOOPBACK_HOSTS:
+                return JSONResponse({"detail": "Open the dashboard at http://127.0.0.1"}, status_code=403)
+            if request.method not in ("GET", "HEAD", "OPTIONS"):
+                origin = request.headers.get("origin")
+                if origin and (urlparse(origin).hostname or "").strip("[]") not in LOOPBACK_HOSTS:
+                    return JSONResponse({"detail": "Cross-site request blocked"}, status_code=403)
+        return await call_next(request)
+
+    def latest(ref) -> ClusterSnapshot:
+        snap = store.latest(ref.id)
+        if snap is None:
+            return ClusterSnapshot(id=ref.id, name=ref.name, context=ref.context, checked_at="", status="pending",
+                                   reason="Not checked yet")
+        snap.name = ref.name  # display names may have changed since the snapshot was stored
+        return snap
+
+    def all_vms() -> list[VMDetail]:
+        details: list[VMDetail] = []
+        for ref in monitor.clusters:
+            details.extend(vms_of(latest(ref), detail=True))  # type: ignore[arg-type]
+        fleet = fleet_versions(details)
+        for vm in details:
+            add_drift(vm, vm.services, fleet)
+            vm.fleet_versions = {s.id: fleet[s.id] for s in vm.services if s.id in fleet}
+        return details
+
+    @app.get("/api/health")
+    def health() -> dict:
+        return {"ok": True}
+
+    @app.get("/api/overview")
+    def overview() -> dict:
+        return {
+            "demo": demo,
+            "interval_minutes": settings.interval_minutes,
+            "last_run_at": monitor.last_run_at,
+            "next_run_at": monitor.next_run_at,
+            "running": monitor.running,
+            "kubeconfig_sources": [] if demo else settings.kubeconfigs,
+            "vms": [vm.model_dump(exclude=DETAIL_ONLY) for vm in all_vms()],
+        }
+
+    @app.get("/api/vms/{cluster_id}/{node}", response_model=VMDetail)
+    def vm_detail(cluster_id: str, node: str) -> VMDetail:
+        key = f"{cluster_id}/{node or NO_NODE}"
+        vm = next((v for v in all_vms() if v.key == key), None)
+        if vm is None:
+            raise HTTPException(404, "Unknown VM")
+        return vm
+
+    @app.get("/api/clusters/{cluster_id}", response_model=ClusterSnapshot)
+    def cluster(cluster_id: str) -> ClusterSnapshot:
+        ref = monitor.get_ref(cluster_id)
+        if not ref:
+            raise HTTPException(404, "Unknown cluster")
+        return latest(ref)
+
+    @app.get("/api/clusters/{cluster_id}/changes")
+    def cluster_changes(cluster_id: str, since: Optional[str] = None, limit: int = Query(200, le=2000)):
+        return store.changes(cluster_id, since, limit)
+
+    @app.get("/api/clusters/{cluster_id}/history")
+    def cluster_history(cluster_id: str, hours: float = Query(24, gt=0, le=24 * 31)):
+        since = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat(timespec="seconds")
+        return store.status_history(cluster_id, since)
+
+    @app.get("/api/changes")
+    def all_changes(since: Optional[str] = None, limit: int = Query(100, le=2000)):
+        names = {c.id: c.name for c in monitor.clusters}
+        return [dict(c.model_dump(), cluster_name=names.get(c.cluster_id, c.cluster_id)) for c in store.changes(None, since, limit)]
+
+    # ---- adding VMs from a kubeconfig
+
+    def _kubeconfig_guard(request: Request) -> Path:
+        if demo:
+            raise HTTPException(409, "Adding VMs is not available with demo data. Start the app without --demo.")
+        if not local_only:
+            raise HTTPException(403, "Adding kubeconfigs from the browser only works when the app listens on 127.0.0.1.")
+        if not request.headers.get("content-type", "").startswith("application/json"):
+            raise HTTPException(415, "Send the kubeconfig as JSON.")
+        return Path(settings.kubeconfig_dir)
+
+    @app.post("/api/kubeconfigs/check", response_model=KubeconfigCheck)
+    def check_kubeconfig(body: KubeconfigIn, request: Request) -> KubeconfigCheck:
+        """Reads the kubeconfig and says which VMs it would add. Runs nothing, saves nothing."""
+        kube_dir = _kubeconfig_guard(request)
+        return inspect_kubeconfig(body.content, {c.context for c in monitor.clusters}, kube_dir)
+
+    @app.post("/api/kubeconfigs")
+    def add_kubeconfig(body: KubeconfigIn, request: Request) -> dict:
+        """Saves the kubeconfig into the app's folder and checks the VMs it adds right away."""
+        kube_dir = _kubeconfig_guard(request)
+        check = inspect_kubeconfig(body.content, {c.context for c in monitor.clusters}, kube_dir)
+        if not check.ok:
+            raise HTTPException(400, " ".join(check.errors))
+        path = save_kubeconfig(kube_dir, body.content, check, body.display_name)
+        log.info("added kubeconfig %s (%d context(s))", path.name, len(check.contexts))
+        monitor.rediscover()
+        added = [c for c in monitor.clusters if Path(c.kubeconfig).resolve() == path.resolve()]
+        snaps = monitor.run_refs(added)
+        vms = [vm for snap in snaps for vm in vms_of(snap)]
+        return {
+            "file": path.name,
+            "vms": [{"key": v.key, "cluster_id": v.cluster_id, "node": v.node, "name": v.name, "status": v.status,
+                     "reason": v.reason, "error": v.error} for v in vms],
+        }
+
+    @app.post("/api/refresh")
+    def refresh(cluster: Optional[str] = None) -> dict:
+        # Sync endpoint: FastAPI runs it in a worker thread, so the event loop stays free.
+        if cluster:
+            snap = monitor.run_one(cluster)
+            if snap is None:
+                raise HTTPException(404, "Unknown cluster")
+            return {"checked": 1}
+        return {"checked": len(monitor.run_all())}
+
+    # ---- UI
+    if FRONTEND_DIST.is_dir():
+        app.mount("/assets", StaticFiles(directory=FRONTEND_DIST / "assets"), name="assets")
+
+        @app.get("/{path:path}", include_in_schema=False)
+        def spa(path: str):
+            if path.startswith("api/"):
+                raise HTTPException(404)
+            file = (FRONTEND_DIST / path).resolve()
+            if path and file.is_file() and FRONTEND_DIST.resolve() in file.parents:
+                return FileResponse(file)
+            return FileResponse(FRONTEND_DIST / "index.html")
+
+    return app

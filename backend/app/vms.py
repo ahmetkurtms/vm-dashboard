@@ -1,0 +1,200 @@
+"""Per-VM views. A VM is a Kubernetes node.
+
+- A cluster with one node (one VM = one cluster): the VM shows every service of the cluster.
+- A cluster with several nodes: each VM shows the services that have pods on it (only those pods),
+  plus services with no pod on any VM yet (e.g. stuck Pending), so problems are never hidden.
+- An unreachable cluster has no known nodes: it shows as one VM card named after the cluster.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from typing import Optional
+
+from pydantic import BaseModel, Field
+
+from .health import classify_service, worst
+from .models import ClusterSnapshot, Counts, NodeInfo, ServiceInfo, Status, WarningEvent
+from .versions import most_common
+
+NO_NODE = "_"  # URL placeholder for a cluster whose nodes are unknown (unreachable / not checked yet)
+
+
+class VersionDrift(BaseModel):
+    service: str  # namespace/name
+    version: Optional[str]
+    usual: str  # the version most VMs run
+
+
+class VMSummary(BaseModel):
+    key: str  # "<cluster_id>/<node or _>"
+    cluster_id: str
+    cluster_name: str
+    node: Optional[str] = None
+    name: str
+    subtitle: Optional[str] = None
+    status: Status
+    reason: Optional[str] = None
+    error: Optional[str] = None
+    checked_at: Optional[str] = None
+    reachable: bool = False
+    latency_ms: Optional[int] = None
+    server_version: Optional[str] = None
+    metrics_available: bool = False
+    internal_ip: Optional[str] = None
+    cpu_percent: Optional[float] = None
+    memory_percent: Optional[float] = None
+    bad_conditions: list[str] = Field(default_factory=list)
+    counts: Counts = Field(default_factory=Counts)
+    main_version: Optional[str] = None
+    version_drift: list[VersionDrift] = Field(default_factory=list)
+
+
+class VMDetail(VMSummary):
+    node_info: Optional[NodeInfo] = None
+    services: list[ServiceInfo] = Field(default_factory=list)
+    events: list[WarningEvent] = Field(default_factory=list)
+    partial_errors: list[str] = Field(default_factory=list)
+    duration_ms: Optional[int] = None
+    fleet_versions: dict[str, str] = Field(default_factory=dict)  # service id -> version most VMs run
+    shared_cluster: bool = False  # True when other VMs are in the same cluster
+
+
+def _services_on(snap: ClusterSnapshot, node: str) -> list[ServiceInfo]:
+    if len(snap.nodes) <= 1:
+        return snap.services
+    out = []
+    for s in snap.services:
+        scheduled = [p for p in s.pods if p.node]
+        mine = [p for p in s.pods if p.node == node or p.node is None]
+        if not scheduled:  # nothing running anywhere: show it on every VM of the cluster
+            out.append(s)
+        elif any(p.node == node for p in mine):
+            c = s.model_copy(deep=True)
+            c.pods = mine
+            c.desired = c.ready = None  # replica counts are cluster-wide, not per VM
+            out.append(classify_service(c))
+    return out
+
+
+def _events_on(snap: ClusterSnapshot, node: str, services: list[ServiceInfo]) -> list[WarningEvent]:
+    if len(snap.nodes) <= 1:
+        return snap.events
+    pods = {(p.namespace, p.name) for s in services for p in s.pods}
+    return [
+        e for e in snap.events
+        if (e.object_kind == "Node" and e.object_name == node)
+        or (e.object_kind == "Pod" and (e.namespace, e.object_name) in pods)
+    ]
+
+
+def _counts(services: list[ServiceInfo], node: Optional[NodeInfo], events: list[WarningEvent]) -> Counts:
+    pods = [p for s in services for p in s.pods]
+    return Counts(
+        nodes=1 if node else 0,
+        nodes_unhealthy=int(bool(node and node.status == "unhealthy")),
+        nodes_warning=int(bool(node and node.status == "warning")),
+        services=len(services),
+        services_unhealthy=sum(s.status == "unhealthy" for s in services),
+        services_warning=sum(s.status == "warning" for s in services),
+        pods=len(pods),
+        pods_unhealthy=sum(p.status == "unhealthy" for p in pods),
+        pods_warning=sum(p.status == "warning" for p in pods),
+        pods_evicted=sum(p.status == "evicted" for p in pods),
+        warning_events=len(events),
+    )
+
+
+def _reason(node: Optional[NodeInfo], c: Counts) -> str:
+    parts = []
+    if node and node.reason:  # includes notes on a healthy VM, e.g. "Cordoned"
+        parts.append(node.reason)
+    if c.services_unhealthy:
+        parts.append(f"{c.services_unhealthy} service(s) unhealthy")
+    if c.services_warning:
+        parts.append(f"{c.services_warning} service(s) degraded")
+    if c.pods_evicted:
+        parts.append(f"{c.pods_evicted} evicted pod(s)")
+    return ", ".join(parts) or "All healthy"
+
+
+def build_vm(snap: ClusterSnapshot, node: Optional[NodeInfo], detail: bool = False) -> VMSummary | VMDetail:
+    single = len(snap.nodes) <= 1
+    if node is None:
+        name, subtitle = snap.name, None
+    elif single:
+        name, subtitle = snap.name, (node.name if node.name != snap.name else None)
+    else:
+        name, subtitle = node.name, f"in cluster {snap.name}"
+
+    common = dict(
+        key=f"{snap.id}/{node.name if node else NO_NODE}",
+        cluster_id=snap.id,
+        cluster_name=snap.name,
+        node=node.name if node else None,
+        name=name,
+        subtitle=subtitle,
+        checked_at=snap.checked_at or None,
+        reachable=snap.reachable,
+        latency_ms=snap.latency_ms,
+        server_version=snap.server_version,
+        metrics_available=snap.metrics_available,
+        error=snap.error,
+    )
+    if node is None:  # unreachable or not checked yet
+        vm = dict(common, status=snap.status, reason=snap.reason)
+        return VMDetail(**vm, partial_errors=snap.partial_errors, duration_ms=snap.duration_ms) if detail else VMSummary(**vm)
+
+    services = _services_on(snap, node.name)
+    events = _events_on(snap, node.name, services)
+    counts = _counts(services, node, events)
+    vm = dict(
+        common,
+        status=worst([node.status] + [s.status for s in services]),
+        reason=_reason(node, counts),
+        internal_ip=node.internal_ip,
+        cpu_percent=node.cpu_percent,
+        memory_percent=node.memory_percent,
+        bad_conditions=[c.type for c in node.conditions if not c.ok],
+        counts=counts,
+        main_version=most_common(s.version for s in services),
+    )
+    if not detail:
+        return VMSummary(**vm)
+    return VMDetail(
+        **vm,
+        node_info=node,
+        services=services,
+        events=events,
+        partial_errors=snap.partial_errors,
+        duration_ms=snap.duration_ms,
+        shared_cluster=not single,
+    )
+
+
+def vms_of(snap: ClusterSnapshot, detail: bool = False) -> list[VMSummary | VMDetail]:
+    if not snap.nodes:
+        return [build_vm(snap, None, detail)]
+    return [build_vm(snap, n, detail) for n in snap.nodes]
+
+
+def fleet_versions(details: list[VMDetail]) -> dict[str, str]:
+    """For each service (namespace/kind/name), the version most VMs run. Only for services on 2+ VMs."""
+    seen: dict[str, list[Optional[str]]] = defaultdict(list)
+    for vm in details:
+        for s in vm.services:
+            seen[s.id].append(s.version)
+    out = {}
+    for sid, versions in seen.items():
+        usual = most_common(versions)
+        if usual and len(versions) >= 2:
+            out[sid] = usual
+    return out
+
+
+def add_drift(vm: VMSummary, services: list[ServiceInfo], fleet: dict[str, str]) -> None:
+    vm.version_drift = [
+        VersionDrift(service=f"{s.namespace}/{s.name}", version=s.version, usual=fleet[s.id])
+        for s in services
+        if s.id in fleet and s.version != fleet[s.id]
+    ]
