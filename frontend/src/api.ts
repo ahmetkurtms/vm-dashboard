@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { AddKubeconfigResult, Change, HistoryPoint, KubeconfigCheck, Overview, VMDetail } from "./types";
+import type { AddKubeconfigResult, Change, EditableSettings, HistoryPoint, KubeconfigCheck, Overview, SettingsView, VMDetail } from "./types";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init);
@@ -34,6 +34,9 @@ export const api = {
     request<KubeconfigCheck>("/api/kubeconfigs/check", json({ content })),
   addKubeconfig: (content: string, displayName?: string) =>
     request<AddKubeconfigResult>("/api/kubeconfigs", json({ content, display_name: displayName || null })),
+  settings: () => request<SettingsView>("/api/settings"),
+  saveSettings: (changes: Partial<EditableSettings>) =>
+    request<SettingsView>("/api/settings", { ...json(changes), method: "PUT" }),
   refresh: (cluster?: string) =>
     request<{ checked: number }>(`/api/refresh${cluster ? `?cluster=${encodeURIComponent(cluster)}` : ""}`, {
       method: "POST",

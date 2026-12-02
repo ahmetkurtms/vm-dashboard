@@ -24,7 +24,7 @@ def main() -> None:
     logging.getLogger("kubernetes").setLevel(logging.WARNING)
     logging.getLogger("apscheduler").setLevel(logging.WARNING)
     local_only = args.host in ("127.0.0.1", "localhost", "::1")
-    app = create_app(load_settings(args.config), demo=args.demo, local_only=local_only)
+    app = create_app(load_settings(args.config), demo=args.demo, local_only=local_only, config_path=args.config)
     print(f"\n  VM Dashboard{' (DEMO DATA)' if args.demo else ''}: http://{args.host}:{args.port}\n")
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
 

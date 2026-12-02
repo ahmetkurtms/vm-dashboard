@@ -1,28 +1,26 @@
-import { STATUS_ICON, STATUS_LABEL, ver } from "../format";
+import { STATUS_LABEL, ver } from "../format";
 import type { PodInfo, ServiceInfo } from "../types";
-import { StatusBadge } from "./StatusBadge";
+import { StatusBadge, StatusIcon } from "./StatusBadge";
 
-function PodChip({ pod, serviceVersion, onClick }: { pod: PodInfo; serviceVersion: string | null; onClick: () => void }) {
+/** One compact, full-width row per pod: icon, short name, state on the right. */
+function PodRow({ pod, serviceVersion, onClick }: { pod: PodInfo; serviceVersion: string | null; onClick: () => void }) {
   const label = pod.status === "healthy" ? pod.reason ?? "Running" : pod.reason ?? STATUS_LABEL[pod.status];
   const otherVersion = pod.version && pod.version !== serviceVersion ? pod.version : null;
   return (
-    <button
-      className={`pod-chip s-${pod.status}`}
-      onClick={onClick}
-      title={`${pod.name}\n${STATUS_LABEL[pod.status]}: ${label}${pod.message ? `\n${pod.message}` : ""}\nVersion: ${ver(pod.version)}`}
-    >
-      <span className="pod-icon" aria-hidden>
-        {STATUS_ICON[pod.status]}
-      </span>
-      <span className="pod-text">
-        <span className="pod-name">{shortPodName(pod.name)}</span>
-        <span className="pod-meta">
-          {label}
-          {pod.restarts > 0 && ` · ↻${pod.restarts}`}
-          {otherVersion && <span className="pod-version"> · {ver(otherVersion)}</span>}
-        </span>
-      </span>
-    </button>
+    <li>
+      <button
+        type="button"
+        className={`pod-row s-${pod.status}`}
+        onClick={onClick}
+        title={[pod.name, `${STATUS_LABEL[pod.status]}: ${label}`, pod.message, `Version: ${ver(pod.version)}`].filter(Boolean).join("\n")}
+      >
+        <StatusIcon status={pod.status} />
+        <span className="pod-name ellipsis">{shortPodName(pod.name)}</span>
+        {otherVersion && <span className="pod-version">{ver(otherVersion)}</span>}
+        {pod.restarts > 0 && <span className="pod-restarts">↻ {pod.restarts}</span>}
+        <span className={`pod-state ${pod.status === "healthy" ? "" : `text-${pod.status}`}`}>{label}</span>
+      </button>
+    </li>
   );
 }
 
@@ -45,21 +43,23 @@ export function ServiceBox({ service, usualVersion, onPodClick, onlyProblems }: 
   const mixed = service.pod_versions.length > 1;
   const drift = usualVersion && service.version !== usualVersion;
   return (
-    <article className={`card service-box border-${service.status}`}>
+    <article className={`card service-box s-${service.status} ${service.status !== "healthy" ? "has-problem" : ""}`}>
       <header className="card-head">
         <div className="card-title-wrap">
-          <div className="muted small">
-            {service.namespace} · {service.kind}
-          </div>
           <h3 className="card-title" title={service.name}>
             {service.name}
           </h3>
-          <span className={`version-tag ${drift ? "drift" : ""}`} title={service.images.join("\n")}>
-            {ver(service.version)}
-          </span>
+          <div className="vm-version" style={{ marginTop: 3 }}>
+            <span className={`version-tag ${drift ? "drift" : ""}`} title={service.images.join("\n")}>
+              {ver(service.version)}
+            </span>
+            <span className="service-meta">
+              {service.namespace} · {service.kind}
+            </span>
+          </div>
         </div>
         <div className="service-right">
-          <StatusBadge status={service.status} size="sm" />
+          <StatusBadge status={service.status} />
           {service.desired != null && (
             <span className="replicas" title="ready / desired replicas">
               {service.ready}/{service.desired} ready
@@ -91,13 +91,13 @@ export function ServiceBox({ service, usualVersion, onPodClick, onlyProblems }: 
           )}
         </div>
       )}
-      <div className="pods">
+      <ul className="pod-list">
         {pods.map((p) => (
-          <PodChip key={p.name} pod={p} serviceVersion={service.version} onClick={() => onPodClick(p)} />
+          <PodRow key={p.name} pod={p} serviceVersion={service.version} onClick={() => onPodClick(p)} />
         ))}
-        {service.pods.length === 0 && <span className="muted small">No pods</span>}
-        {hidden > 0 && <span className="muted small">+{hidden} healthy pod(s) hidden</span>}
-      </div>
+        {service.pods.length === 0 && <li className="pod-list-note">No pods</li>}
+        {hidden > 0 && <li className="pod-list-note">+{hidden} healthy pod(s) hidden</li>}
+      </ul>
     </article>
   );
 }

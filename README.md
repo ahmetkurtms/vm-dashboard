@@ -4,9 +4,12 @@ A small web app that shows the health of the VMs and Kubernetes clusters we run,
 Kubernetes desktop client. It reads ordinary kubeconfig files and runs a read-only check every
 15 minutes.
 
-- **Main page:** one card per VM, with its status, CPU/memory, the project version it runs, and counts of
-  unhealthy, warning and **evicted** pods. Cards are flagged when a VM runs a service at a different version
-  from most other VMs.
+- **Main page:** pie charts of VM health and of pod status across all VMs (click a slice to filter), then
+  every VM as a sortable table or as cards: status, CPU/memory, the project version it runs, services, pods
+  and its issues (unhealthy/degraded services, **evicted** pods, node pressure). A VM is flagged when it runs a
+  service at a different version from most other VMs; when there is no majority (for example 2 VMs on 2
+  versions) nothing is flagged, since no VM is the odd one out. A sidebar lists all VMs, worst first, and the
+  app follows the system light/dark theme or one you pick.
 - **VM page:**
   - **The VM:** its conditions (Ready, memory/disk/PID pressure) and CPU/memory usage.
   - **Services:** one box per Deployment, StatefulSet, DaemonSet or CronJob, showing its **version**, with
@@ -16,6 +19,10 @@ Kubernetes desktop client. It reads ordinary kubeconfig files and runs a read-on
   - **Warning events** from the last check window, and **recent changes** (for example "pod X
     evicted at 14:15").
   - Click a pod for details: its version, image, reason, message, containers and restarts.
+- **Settings page** (⚙ top right): theme, plus the `config.yaml` options as simple choices: check interval,
+  history length, warning thresholds, timeouts, namespaces to hide and VM display names. Changes apply right
+  away (no restart) and are written into `config.yaml`, keeping its comments. Kubeconfig paths and
+  `extra_path` are shown but can only be changed in the file, because they decide which login programs run.
 - **Add VM:** add VMs from the app by uploading a kubeconfig file or pasting its text.
 - **History:** every check is kept in SQLite (`data/dashboard.db`) for 7 days, and a 24-hour
   status strip appears on each VM page.

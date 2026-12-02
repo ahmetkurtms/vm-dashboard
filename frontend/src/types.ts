@@ -208,3 +208,26 @@ export interface AddKubeconfigResult {
   file: string;
   vms: { key: string; cluster_id: string; node: string | null; name: string; status: Status; reason: string | null; error: string | null }[];
 }
+
+export interface EditableSettings {
+  interval_minutes: number;
+  history_days: number;
+  request_timeout_seconds: number;
+  auth_plugin_timeout_seconds: number;
+  pending_grace_minutes: number;
+  usage_warning_percent: number;
+  max_parallel_clusters: number;
+  exclude_namespaces: string[];
+  display_names: Record<string, string>;
+}
+
+export interface SettingsView {
+  demo: boolean;
+  can_save: boolean;
+  config_path: string;
+  values: EditableSettings;
+  namespaces: string[];
+  clusters: { id: string; context: string; name: string; display_name: string }[];
+  read_only: { kubeconfigs: string[]; extra_path: string[]; kubeconfig_dir: string };
+  saved?: boolean;
+}
