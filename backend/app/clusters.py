@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import shutil
+import sys
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -99,8 +100,11 @@ def _iter_files(source: str) -> list[Path]:
 
 def plugin_install_hint(plugin: str) -> str:
     if plugin == "oidc-login":
+        if sys.platform == "darwin":
+            return "Install kubelogin: `brew install kubelogin`, or `kubectl krew install oidc-login`."
+        exe = ".exe" if sys.platform == "win32" else ""
         return ("Install kubelogin: `kubectl krew install oidc-login`, or download it from "
-                "https://github.com/int128/kubelogin/releases and save it on PATH as kubectl-oidc_login.exe.")
+                f"https://github.com/int128/kubelogin/releases and save it on PATH as kubectl-oidc_login{exe}.")
     return "Install it, or add its folder to extra_path in config.yaml."
 
 

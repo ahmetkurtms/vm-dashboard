@@ -48,6 +48,8 @@ It runs locally and listens on `127.0.0.1` only. Kubeconfig contents never leave
   - the kubelogin plugin (`kubectl krew install oidc-login`, or download `kubectl-oidc_login` from
     https://github.com/int128/kubelogin/releases and put it on PATH)
 
+  On a Mac, Homebrew installs both: `brew install kubectl kubelogin`.
+
   If they live somewhere that is not on PATH, list that folder under `extra_path:` in `config.yaml`.
   If a plugin is missing or fails, the VM shows as *Unreachable* with "Auth plugin problem" and the
   plugin's own error message, for example "kubectl plugin 'oidc-login' is not installed".
@@ -59,7 +61,7 @@ It runs locally and listens on `127.0.0.1` only. Kubeconfig contents never leave
   - A login that hangs is stopped after `auth_plugin_timeout_seconds` (default 120).
   - kubelogin's browser login listens on port 8000 by default, which this app also uses. kubelogin then
     falls back to port 18000. If your identity provider only allows `localhost:8000` as a redirect, run
-    the app on another port: `start.bat --port 8080`.
+    the app on another port: `start.bat --port 8080` (Mac: `./start.command --port 8080`).
 
 ## Quick start (Windows)
 
@@ -76,6 +78,20 @@ The first check runs at startup. After that it runs every 15 minutes, or wheneve
 of 10 VMs running the same simulation project, some with problems (evictions, a bad rollout, disk
 pressure, one VM down, one on an older version), with 24 hours of history. It needs no clusters, and
 adding VMs is turned off in demo mode.
+
+## Quick start (macOS)
+
+1. Install Python 3.10+ and Node.js if you don't have them: `brew install python node` (the `python3` that
+   comes with macOS is usually too old).
+2. Double-click `start.command` in Finder, or run `./start.command` in Terminal. The first run creates the
+   Python environment and builds the UI. Stop the app with Ctrl+C or by closing the Terminal window.
+3. Open http://127.0.0.1:8000 and add VMs as above.
+
+For the demo, double-click `start-demo.command` (or run `./start.command --demo`). The same scripts work on Linux.
+
+If macOS says the file "cannot be opened because it is from an unidentified developer" (this happens when the
+project was downloaded as a ZIP), right-click it and choose **Open** once. If it says "permission denied", run
+`chmod +x start.command start-demo.command` in the project folder.
 
 ## Adding VMs
 
