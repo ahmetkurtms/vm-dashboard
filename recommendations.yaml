@@ -1,0 +1,576 @@
+# Recommendations: what the dashboard suggests for each kind of problem.
+#
+# Edit this file to add your own fixes, runbook links or commands. Changes apply on the next page refresh
+# (no restart). If an edit breaks the file, the dashboard keeps the last good version and shows the error.
+#
+# ---------------------------------------------------------------------------------------------------
+# A rule:
+#   id:        unique name
+#   level:     vm | node | service | pod        what it looks at (vm = the cluster connection)
+#   match:     facts that must all hold (see below). Text is a pattern, case-insensitive, matched anywhere:
+#              use ^...$ for an exact match and a|b for either. Numbers are minimums. true/false are exact.
+#   severity:  critical | warning | info
+#   title, why, steps[].text, steps[].command:  text with {variables} (see below). A "why" line is left
+#              out when one of its variables is unknown; elsewhere an unknown variable shows as <name>.
+#   steps:     - text: what to do
+#                command: a command to copy. Or one per OS: {talos: ..., ubuntu: ..., default: ...}
+#                         (keys are matched against the VM's OS name)
+#                when: {kind: ^Deployment$}   only show this step when the variables match
+#                destructive: true            marked with a warning in the page
+#                action: {...}                RESERVED for automation buttons (kubectl, Azure DevOps
+#                                             pipelines...). Kept and passed to the page, not run yet.
+#   explains:  ids of rules that are consequences of this one. On the same VM they are shown under it.
+#   group_by:  vm | service | pod   (pod and service rules) one card for the whole VM, per service (default),
+#              or per pod
+#   docs:      a link
+#
+# Pod rules are tried in order and the FIRST match wins, so put specific rules before general ones.
+# VM, node and service rules all apply when they match.
+#
+# Facts you can match on
+#   vm:      status, reason, error, reachable
+#   node:    name, status, reason, os, condition (the failing conditions, e.g. "DiskPressure MemoryPressure"),
+#            cordoned, taints, cpu_percent, memory_percent, high_cpu, high_memory
+#   service: namespace, name, kind, status, reason, version_drift, build_drift, mixed_builds, pull_failed
+#   pod:     namespace, name, service, kind, status, reason, message (also includes the pod's warning
+#            events), phase, last_termination,
+#            image_status, restarts
+#
+# Variables
+#   everywhere:  {kubectl} (kubectl --kubeconfig "<file>" --context "<context>"), {context}, {kubeconfig},
+#                {vm}, {node}, {ip}, {os}, {server}, {server_host}, {server_port}, {error}, {reason},
+#                {cpu_percent}, {memory_percent}, {usage_warning_percent}, {disk_size},
+#                {disk_threshold}, {disk_available}, {disk_to_free}, {memory_threshold}, {memory_available},
+#                {memory_to_free}, {heaviest_evicted}   (the last ones come from the kubelet's eviction messages)
+#   node rules:  {condition}, {condition_message}
+#   service:     {service}, {namespace}, {kind}, {workload_ref} (e.g. deployment/web), {version}, {image},
+#                {digest}, {usual_version}, {usual_digest}
+#   pod rules:   all service variables, plus {pod}, {container}, {pod_reason}, {message}, {event} (its latest
+#                warning event), {restarts},
+#                {memory_limit}, {memory_request}, {running_image}, and for a group: {count}, {pods},
+#                {services}, {service_count}, {namespaces}
+# ---------------------------------------------------------------------------------------------------
+
+rules:
+
+  # ================================================================ VM / connection
+
+  - id: vm-auth-plugin
+    level: vm
+    match: {status: ^unreachable$, error: "auth plugin|kubelogin|oidc-login|not found on PATH"}
+    severity: critical
+    title: "Cannot log in to {vm}"
+    why:
+      - "{error}"
+    steps:
+      - text: "Install the login plugin the kubeconfig uses if it is missing (for kubectl oidc-login: kubelogin, saved on PATH as kubectl-oidc_login.exe), then restart the dashboard."
+      - text: "Log in once from a terminal; it opens the browser. Use your work account."
+        command: "{kubectl} get nodes"
+      - text: "Then press 'Check this VM now'. The login is cached and reused until it expires."
+
+  - id: vm-unauthorized
+    level: vm
+    match: {status: ^unreachable$, error: "401|403|unauthorized|forbidden"}
+    severity: critical
+    title: "{vm} rejects the login"
+    why:
+      - "{error}"
+    steps:
+      - text: "The token probably expired. Log in again from a terminal."
+        command: "{kubectl} get nodes"
+      - text: "If it still fails, your account may lack access to this cluster: ask the cluster admins."
+
+  - id: vm-unreachable
+    level: vm
+    match: {status: ^unreachable$}
+    severity: critical
+    title: "{vm} cannot be reached"
+    why:
+      - "{error}"
+    steps:
+      - text: "Check the network path to the API server (VPN connected?)."
+        command: "Test-NetConnection {server_host} -Port {server_port}"
+      - text: "Try the API directly."
+        command: "{kubectl} get --raw /version"
+      - text: "If the port is closed, check that the VM is running in your hypervisor or cloud portal."
+
+  # ================================================================ node (VM) problems
+
+  - id: node-not-ready
+    level: node
+    match: {condition: ^Ready$}
+    severity: critical
+    title: "{node} is not ready"
+    why:
+      - "{condition_message}"
+    steps:
+      - text: "See the node's conditions and recent events."
+        command: "{kubectl} describe node {node}"
+      - text: "Check the kubelet on the VM."
+        command:
+          talos: "talosctl -n {ip} service kubelet"
+          default: 'ssh <user>@{ip} "sudo systemctl status kubelet --no-pager"'
+      - text: "Check the kubelet's log for the reason."
+        command:
+          talos: "talosctl -n {ip} logs kubelet --tail 100"
+          default: 'ssh <user>@{ip} "sudo journalctl -u kubelet -n 100 --no-pager"'
+      - text: "If the VM itself is down or frozen, restart it from your hypervisor or cloud portal."
+        destructive: true
+        action: {id: restart-vm, runner: azure-devops, params: {vm: "{vm}", node: "{node}"}}
+
+  - id: node-disk-pressure
+    level: node
+    match: {condition: DiskPressure}
+    severity: critical
+    title: "{node} is low on disk (DiskPressure)"
+    explains: [pod-evicted-disk, pod-unschedulable-disk]
+    why:
+      - "The kubelet evicts pods when free disk drops below {disk_threshold}. Only {disk_available} was free, so at least {disk_to_free} must be freed."
+      - "The kubelet's disk is {disk_size}."
+      - "{condition_message}"
+      - "Largest users among the evicted pods: {heaviest_evicted}"
+      - "While the pressure lasts, the node has a disk-pressure taint: new pods are not scheduled on it."
+    steps:
+      - text: "See what is using the disk."
+        command:
+          talos: "talosctl -n {ip} usage /var --depth 2 --humanize"
+          default: 'ssh <user>@{ip} "df -h /var/lib; sudo du -xh --max-depth=2 /var/lib | sort -h | tail -20"'
+      - text: "Free space. Container images, container logs and emptyDir volumes are the usual cause. The kubelet removes unused images by itself when the disk passes its image threshold; on other OSes you can also prune them by hand."
+        command:
+          talos: "{kubectl} get --raw /api/v1/nodes/{node}/proxy/stats/summary"
+          default: 'ssh <user>@{ip} "sudo crictl rmi --prune"'
+      - text: "Remove the evicted (Failed) pods on this VM. They no longer run; this only cleans up the list."
+        command: "{kubectl} delete pods -A --field-selector=status.phase=Failed,spec.nodeName={node}"
+        destructive: true
+        action: {id: delete-failed-pods, runner: kubectl, params: {node: "{node}"}}
+      - text: "Pending pods start by themselves once free disk is back above the threshold (the taint is lifted automatically)."
+      - text: "Long term: enlarge the VM disk, or give the heavy pods ephemeral-storage requests/limits so one pod cannot fill the disk."
+    docs: https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/
+
+  - id: node-memory-pressure
+    level: node
+    match: {condition: MemoryPressure}
+    severity: critical
+    title: "{node} is low on memory (MemoryPressure)"
+    explains: [pod-evicted-memory, pod-unschedulable-memory]
+    why:
+      - "The kubelet evicts pods when free memory drops below {memory_threshold}; only {memory_available} was free."
+      - "Memory in use: {memory_percent}%."
+      - "{condition_message}"
+      - "Largest users among the evicted pods: {heaviest_evicted}"
+    steps:
+      - text: "Find the pods using the most memory."
+        command: "{kubectl} top pods -A --sort-by=memory"
+      - text: "Give those pods memory limits, fix a leak, or scale them down."
+      - text: "Remove the evicted (Failed) pods on this VM."
+        command: "{kubectl} delete pods -A --field-selector=status.phase=Failed,spec.nodeName={node}"
+        destructive: true
+        action: {id: delete-failed-pods, runner: kubectl, params: {node: "{node}"}}
+      - text: "Long term: add memory to the VM."
+    docs: https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/
+
+  - id: node-pid-pressure
+    level: node
+    match: {condition: PIDPressure}
+    severity: critical
+    title: "{node} is running out of process IDs (PIDPressure)"
+    why:
+      - "{condition_message}"
+    steps:
+      - text: "A pod is probably leaking processes or threads. Check which containers restart or misbehave."
+        command: "{kubectl} get pods -A --field-selector=spec.nodeName={node} --sort-by=.status.containerStatuses[0].restartCount"
+      - text: "Restart the offending pod, and set a PID limit for pods on the kubelet (podPidsLimit)."
+
+  - id: node-network-unavailable
+    level: node
+    match: {condition: NetworkUnavailable}
+    severity: critical
+    title: "{node} has no pod network (NetworkUnavailable)"
+    why:
+      - "{condition_message}"
+    steps:
+      - text: "Check the network plugin (CNI) pods on this VM."
+        command: "{kubectl} get pods -n kube-system -o wide --field-selector=spec.nodeName={node}"
+
+  - id: node-high-memory
+    level: node
+    match: {high_memory: true}
+    severity: warning
+    title: "{node} memory use is high ({memory_percent}%)"
+    why:
+      - "Above {usage_warning_percent}%: the next spike can cause MemoryPressure and evictions."
+    steps:
+      - text: "Find the pods using the most memory."
+        command: "{kubectl} top pods -A --sort-by=memory"
+
+  - id: node-high-cpu
+    level: node
+    match: {high_cpu: true}
+    severity: warning
+    title: "{node} CPU use is high ({cpu_percent}%)"
+    why:
+      - "Above {usage_warning_percent}%: pods slow down and probes may start failing."
+    steps:
+      - text: "Find the pods using the most CPU."
+        command: "{kubectl} top pods -A --sort-by=cpu"
+
+  - id: node-cordoned
+    level: node
+    match: {cordoned: true}
+    severity: info
+    title: "{node} is cordoned"
+    explains: [pod-unschedulable-cordoned]
+    why:
+      - "New pods are not scheduled on it, usually because of maintenance."
+    steps:
+      - text: "When the maintenance is done, allow pods again."
+        command: "{kubectl} uncordon {node}"
+        action: {id: uncordon-node, runner: kubectl, params: {node: "{node}"}}
+
+  # ================================================================ pods (first match wins)
+
+  - id: pod-evicted-disk
+    level: pod
+    match: {reason: ^Evicted$, message: "ephemeral-storage|nodefs|imagefs"}
+    group_by: vm
+    severity: warning
+    title: "{count} pod(s) evicted: the VM was low on disk"
+    why:
+      - "Services: {services}"
+      - "Largest users: {heaviest_evicted}"
+    steps:
+      - text: "Their replacements are created automatically; fix the disk first (see the node's DiskPressure advice)."
+      - text: "Give these services ephemeral-storage requests/limits so one pod cannot fill the disk."
+      - text: "Remove the evicted pod entries."
+        command: "{kubectl} delete pods -A --field-selector=status.phase=Failed,spec.nodeName={node}"
+        destructive: true
+        action: {id: delete-failed-pods, runner: kubectl, params: {node: "{node}"}}
+
+  - id: pod-evicted-memory
+    level: pod
+    match: {reason: ^Evicted$, message: "memory"}
+    group_by: vm
+    severity: warning
+    title: "{count} pod(s) evicted: the VM was low on memory"
+    why:
+      - "Services: {services}"
+      - "Largest users: {heaviest_evicted}"
+    steps:
+      - text: "Their replacements are created automatically; reduce memory use on the VM first."
+        command: "{kubectl} top pods -A --sort-by=memory"
+      - text: "Remove the evicted pod entries."
+        command: "{kubectl} delete pods -A --field-selector=status.phase=Failed,spec.nodeName={node}"
+        destructive: true
+        action: {id: delete-failed-pods, runner: kubectl, params: {node: "{node}"}}
+
+  - id: pod-evicted
+    level: pod
+    match: {reason: ^Evicted$}
+    group_by: vm
+    severity: warning
+    title: "{count} pod(s) evicted"
+    why:
+      - "Services: {services}"
+      - "{message}"
+    steps:
+      - text: "Remove the evicted pod entries once the cause is fixed."
+        command: "{kubectl} delete pods -A --field-selector=status.phase=Failed,spec.nodeName={node}"
+        destructive: true
+        action: {id: delete-failed-pods, runner: kubectl, params: {node: "{node}"}}
+
+  - id: pod-unschedulable-disk
+    level: pod
+    match: {reason: Unschedulable, message: "disk-pressure"}
+    group_by: vm
+    severity: warning
+    title: "{count} pod(s) cannot start: the VM is low on disk"
+    why:
+      - "The node has the disk-pressure taint, so the scheduler will not place pods on it."
+      - "Services: {services}"
+    steps:
+      - text: "Nothing to do on these pods: they start by themselves once the disk is freed."
+
+  - id: pod-unschedulable-memory
+    level: pod
+    match: {reason: Unschedulable, message: "memory-pressure"}
+    group_by: vm
+    severity: warning
+    title: "{count} pod(s) cannot start: the VM is low on memory"
+    why:
+      - "The node has the memory-pressure taint. Services: {services}"
+    steps:
+      - text: "They start by themselves once memory is freed."
+
+  - id: pod-unschedulable-cordoned
+    level: pod
+    match: {reason: Unschedulable, message: "unschedulable"}
+    group_by: vm
+    severity: info
+    title: "{count} pod(s) wait because the VM is cordoned"
+    why:
+      - "Services: {services}"
+    steps:
+      - text: "They start once the VM is uncordoned."
+
+  - id: pod-unschedulable-resources
+    level: pod
+    match: {reason: Unschedulable, message: "Insufficient"}
+    severity: warning
+    title: "{service}: not enough CPU or memory on the VM to start"
+    why:
+      - "{message}"
+    steps:
+      - text: "See what is requested on the VM."
+        command: "{kubectl} describe node {node}"
+      - text: "Lower the pod's requests, scale down something else, or add capacity."
+
+  - id: pod-unschedulable-storage
+    level: pod
+    match: {reason: Unschedulable, message: "PersistentVolumeClaim|volume"}
+    severity: warning
+    title: "{service}: its storage volume is not available"
+    why:
+      - "{message}"
+    steps:
+      - text: "Check the volume claims."
+        command: "{kubectl} -n {namespace} get pvc"
+      - text: "See why the claim is not bound."
+        command: "{kubectl} -n {namespace} describe pod {pod}"
+
+  - id: pod-unschedulable
+    level: pod
+    match: {reason: Unschedulable}
+    severity: warning
+    title: "{service}: the scheduler cannot place the pod"
+    why:
+      - "{message}"
+    steps:
+      - text: "The message lists what blocks it (taints, node selectors, affinity)."
+        command: "{kubectl} -n {namespace} describe pod {pod}"
+
+  - id: pod-image-not-found
+    level: pod
+    match: {reason: "^(ImagePullBackOff|ErrImagePull)$", message: "not found|manifest unknown"}
+    severity: critical
+    title: "{service}: image {image} does not exist in the registry"
+    why:
+      - "{event}"
+    steps:
+      - text: "Check that the tag was pushed."
+        command: "docker manifest inspect {image}"
+      - text: "If the version is wrong, roll back to the previous version."
+        command: "{kubectl} -n {namespace} rollout undo {workload_ref}"
+        when: {kind: "^(Deployment|StatefulSet|DaemonSet)$"}
+        destructive: true
+        action: {id: rollout-undo, runner: kubectl, params: {namespace: "{namespace}", workload: "{workload_ref}"}}
+
+  - id: pod-image-unauthorized
+    level: pod
+    match: {reason: "^(ImagePullBackOff|ErrImagePull)$", message: "unauthorized|denied|authentication|forbidden|403"}
+    severity: critical
+    title: "{service}: the VM is not allowed to pull {image}"
+    why:
+      - "{event}"
+    steps:
+      - text: "Check which pull secret the pod uses."
+        command: '{kubectl} -n {namespace} get pod {pod} -o jsonpath="{.spec.imagePullSecrets}"'
+      - text: "Check that the secret exists and its registry credentials are still valid."
+        command: "{kubectl} -n {namespace} get secrets"
+
+  - id: pod-image-unreachable
+    level: pod
+    match: {reason: "^(ImagePullBackOff|ErrImagePull)$", message: "timeout|no such host|connection refused|dial tcp|TLS"}
+    severity: critical
+    title: "{service}: the VM cannot reach the registry"
+    why:
+      - "{event}"
+    steps:
+      - text: "Check DNS, proxy and firewall from the VM to the registry."
+        command:
+          talos: "talosctl -n {ip} logs cri --tail 50"
+          default: 'ssh <user>@{ip} "sudo crictl pull {image}"'
+
+  - id: pod-image-pull
+    level: pod
+    match: {image_status: ^failed$}
+    severity: critical
+    title: "{service}: cannot pull image {image}"
+    why:
+      - "{event}"
+    steps:
+      - text: "The pod's events show the registry's answer."
+        command: "{kubectl} -n {namespace} describe pod {pod}"
+
+  - id: pod-crashloop
+    level: pod
+    match: {reason: ^CrashLoopBackOff$}
+    severity: critical
+    title: "{service} keeps crashing"
+    why:
+      - "{count} pod(s) in CrashLoopBackOff, {restarts} restarts. Version {version}."
+      - "{message}"
+    steps:
+      - text: "Read the log of the last crash."
+        command: "{kubectl} -n {namespace} logs {pod} -c {container} --previous --tail 100"
+      - text: "See the exit code and events."
+        command: "{kubectl} -n {namespace} describe pod {pod}"
+      - text: "If it started with a new version, roll back."
+        command: "{kubectl} -n {namespace} rollout undo {workload_ref}"
+        when: {kind: "^(Deployment|StatefulSet|DaemonSet)$"}
+        destructive: true
+        action: {id: rollout-undo, runner: kubectl, params: {namespace: "{namespace}", workload: "{workload_ref}"}}
+
+  - id: pod-oomkilled
+    level: pod
+    match: {reason: OOMKilled}
+    severity: warning
+    title: "{service} ran out of memory (OOMKilled)"
+    why:
+      - "Memory limit: {memory_limit}, request: {memory_request}."
+      - "{message}"
+    steps:
+      - text: "Check the memory use."
+        command: "{kubectl} -n {namespace} top pod {pod} --containers"
+      - text: "Raise the limit (or fix a leak). Set the new value in the service's deployment config too, or the next deploy undoes it."
+        command: "{kubectl} -n {namespace} set resources {workload_ref} -c {container} --limits=memory=<new limit>"
+        when: {kind: "^(Deployment|StatefulSet|DaemonSet)$"}
+        destructive: true
+
+  - id: pod-config-error
+    level: pod
+    match: {reason: "^(CreateContainerConfigError|CreateContainerError)$"}
+    severity: critical
+    title: "{service}: its configuration is missing"
+    why:
+      - "{message}"
+    steps:
+      - text: "The message names the missing Secret or ConfigMap. Check it exists in {namespace}."
+        command: "{kubectl} -n {namespace} get secret,configmap"
+
+  - id: pod-node-lost
+    level: pod
+    match: {reason: ^Unknown$}
+    severity: critical
+    title: "{service}: lost contact with the pod"
+    why:
+      - "{message}"
+    steps:
+      - text: "The VM probably stopped reporting. Check the node first."
+        command: "{kubectl} describe node {node}"
+
+  - id: pod-not-ready
+    level: pod
+    match: {reason: ^NotReady$}
+    severity: warning
+    title: "{service} is running but not ready"
+    why:
+      - "{count} pod(s) not ready, {restarts} restarts."
+      - "It often waits on something it depends on (database, message broker): check those are healthy first."
+    steps:
+      - text: "The events show the failing readiness probe."
+        command: "{kubectl} -n {namespace} describe pod {pod}"
+      - text: "Read the log."
+        command: "{kubectl} -n {namespace} logs {pod} -c {container} --tail 100"
+
+  - id: pod-restarted
+    level: pod
+    match: {reason: ^Restarted$}
+    severity: info
+    title: "{service} restarted since the last check"
+    why:
+      - "{message}"
+    steps:
+      - text: "Read the log from before the restart."
+        command: "{kubectl} -n {namespace} logs {pod} -c {container} --previous --tail 100"
+
+  - id: pod-image-mismatch
+    level: pod
+    match: {reason: ^ImageMismatch$}
+    severity: warning
+    title: "{service} runs a different image than it should"
+    why:
+      - "{message}"
+    steps:
+      - text: "Recreate the pod so it runs the image in its spec."
+        command: "{kubectl} -n {namespace} delete pod {pod}"
+        destructive: true
+        action: {id: delete-pod, runner: kubectl, params: {namespace: "{namespace}", pod: "{pod}"}}
+
+  - id: pod-job-failed
+    level: pod
+    match: {kind: "^(CronJob|Job)$", phase: ^Failed$}
+    severity: warning
+    title: "{service}: the last run failed"
+    why:
+      - "{message}"
+    steps:
+      - text: "Read the failed run's log."
+        command: "{kubectl} -n {namespace} logs {pod} --tail 100"
+      - text: "Run it again now."
+        command: "{kubectl} -n {namespace} create job --from=cronjob/{service} {service}-manual"
+        when: {kind: ^CronJob$}
+        action: {id: rerun-cronjob, runner: kubectl, params: {namespace: "{namespace}", cronjob: "{service}"}}
+
+  - id: pod-pending
+    level: pod
+    match: {status: ^warning$, phase: ^Pending$}
+    severity: warning
+    title: "{service}: pod stuck starting"
+    why:
+      - "{message}"
+    steps:
+      - text: "The events show what it waits for."
+        command: "{kubectl} -n {namespace} describe pod {pod}"
+
+  - id: pod-failed
+    level: pod
+    match: {status: ^unhealthy$}
+    severity: warning
+    title: "{service}: pod failed ({pod_reason})"
+    why:
+      - "{message}"
+    steps:
+      - text: "Look at the events and the log."
+        command: "{kubectl} -n {namespace} describe pod {pod}"
+
+  # ================================================================ services
+
+  - id: service-version-drift
+    level: service
+    match: {version_drift: true}
+    group_by: vm
+    severity: info
+    title: "{service_count} service(s) on a different version than most VMs"
+    why:
+      - "Services: {services}"
+    steps:
+      - text: "If this VM should match the others, deploy the same versions here. The Images view lists each service's version next to the one most VMs run."
+      - text: "See a service's rollout history, e.g. {service}."
+        command: "{kubectl} -n {namespace} rollout history {workload_ref}"
+        when: {kind: "^(Deployment|StatefulSet|DaemonSet)$"}
+
+  - id: service-build-drift
+    level: service
+    match: {build_drift: true}
+    severity: warning
+    title: "{service} {version}: a different image build than the other VMs"
+    why:
+      - "This VM pulled {digest}; most VMs have {usual_digest}. The tag was probably pushed again with new content."
+    steps:
+      - text: "Restart it so the pods pull the image again (needs imagePullPolicy Always)."
+        command: "{kubectl} -n {namespace} rollout restart {workload_ref}"
+        when: {kind: "^(Deployment|StatefulSet|DaemonSet)$"}
+        destructive: true
+        action: {id: rollout-restart, runner: kubectl, params: {namespace: "{namespace}", workload: "{workload_ref}"}}
+
+  - id: service-mixed-builds
+    level: service
+    match: {mixed_builds: true}
+    severity: warning
+    title: "{service}: pods on the same version run different image builds"
+    steps:
+      - text: "Restart it so every pod pulls the same image (needs imagePullPolicy Always)."
+        command: "{kubectl} -n {namespace} rollout restart {workload_ref}"
+        when: {kind: "^(Deployment|StatefulSet|DaemonSet)$"}
+        destructive: true
+        action: {id: rollout-restart, runner: kubectl, params: {namespace: "{namespace}", workload: "{workload_ref}"}}

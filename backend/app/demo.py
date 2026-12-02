@@ -5,6 +5,7 @@ through the same rules as a real check (collector.build_snapshot), so the demo s
 real problems would look like. A few VMs have problems that start at set times before the app
 started, so the history strip and change log have something to show:
 
+  sim-vm-02  terrain-service is on the right version, but pulled a different image build (tag re-pushed)
   sim-vm-03  memory pressure -> evicted pods, a pod stuck Pending
   sim-vm-04  bad rollout of physics-engine 2.5.0-rc1 -> CrashLoopBackOff, mixed versions
   sim-vm-05  disk pressure -> evicted pod, database not ready
@@ -110,7 +111,8 @@ def _iso(t: datetime) -> str:
 
 
 def demo_refs() -> list[ClusterRef]:
-    return [ClusterRef(id=vm.name, name=vm.name, kubeconfig="(demo)", context=vm.name) for vm in VMS]
+    return [ClusterRef(id=vm.name, name=vm.name, kubeconfig="(demo)", context=vm.name, server=f"https://{vm.ip}:6443")
+            for vm in VMS]
 
 
 class _Builder:
@@ -172,6 +174,12 @@ class _Builder:
     def image(self, s: Svc, version: str) -> str:
         return f"{s.image or f'{REGISTRY}/{s.name}'}:{version}"
 
+    def image_id(self, s: Svc, version: str) -> str:
+        """The digest the VM pulled. On sim-vm-02 terrain-service's tag was re-pushed: same tag, other build."""
+        seed = self.image(s, version) + ("#repushed" if self.vm.name == "sim-vm-02" and s.name == "terrain-service" else "")
+        repo = self.image(s, version).rsplit(":", 1)[0]
+        return f"{repo}@sha256:{hashlib.sha256(seed.encode()).hexdigest()}"
+
     def labels(self, s: Svc, version: str) -> dict:
         lab = {"app.kubernetes.io/name": s.name, "app.kubernetes.io/version": version}
         if s.namespace == PROJECT:
@@ -205,6 +213,8 @@ class _Builder:
         else:
             state = {"waiting": {"reason": "ContainerCreating"}}
         cs = {"name": s.name, "image": self.image(s, version), "ready": ready, "restartCount": restarts, "state": state}
+        if "running" in state or "terminated" in state or (waiting and waiting[0] == "CrashLoopBackOff"):
+            cs["imageID"] = self.image_id(s, version)  # pulled; a pod that cannot pull has no imageID
         if last_reason:
             cs["lastState"] = {"terminated": {"reason": last_reason, "exitCode": 137 if last_reason == "OOMKilled" else 1}}
         status: dict = {"phase": phase, "containerStatuses": [] if phase == "Failed" and status_reason == "Evicted" else [cs]}
@@ -221,7 +231,8 @@ class _Builder:
                          "labels": self.labels(s, version),
                          "ownerReferences": [{"kind": owner[0], "name": owner[1], "controller": True}]},
             "spec": {"nodeName": self.vm.name if node == "" else node,
-                     "containers": [{"name": s.name, "image": self.image(s, version)}]},
+                     "containers": [{"name": s.name, "image": self.image(s, version),
+                                     "imagePullPolicy": "IfNotPresent" if s.image else "Always"}]},
             "status": status,
         }
         self.raw.pods.append(p)

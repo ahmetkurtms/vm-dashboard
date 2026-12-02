@@ -2,7 +2,7 @@ import { api, usePolling } from "../api";
 import { ChangesList } from "../components/Lists";
 import { Meter } from "../components/Meter";
 import { StatusBadge } from "../components/StatusBadge";
-import { byName, isProblem, timeAgo, ver } from "../format";
+import { byName, driftText, isProblem, timeAgo, ver } from "../format";
 import type { Overview as OverviewData, Status, VMSummary } from "../types";
 
 export const vmHref = (vm: { cluster_id: string; node: string | null }) =>
@@ -37,6 +37,12 @@ function VMCard({ vm }: { vm: VMSummary }) {
       <div className={`reason text-${vm.status} clamp`} title={vm.reason ?? ""}>
         {vm.reason}
       </div>
+      {vm.advice && (
+        <div className={`advice small sev-${vm.advice_severity}`} title={vm.advice}>
+          <span aria-hidden>💡</span> <span className="clamp">{vm.advice}</span>
+          {vm.advice_count > 1 && <span className="muted"> +{vm.advice_count - 1} more</span>}
+        </div>
+      )}
       {vm.error && (
         <div className="error-box small" title={vm.error}>
           <div className="clamp">{vm.error}</div>
@@ -59,7 +65,7 @@ function VMCard({ vm }: { vm: VMSummary }) {
             {vm.version_drift.length > 0 && (
               <span
                 className="drift-note small"
-                title={vm.version_drift.map((d) => `${d.service}: ${ver(d.version)} (most VMs: ${ver(d.usual)})`).join("\n")}
+                title={vm.version_drift.map(driftText).join("\n")}
               >
                 ≠ {vm.version_drift.length === 1 ? "1 service differs" : `${vm.version_drift.length} services differ`} from other VMs
               </span>

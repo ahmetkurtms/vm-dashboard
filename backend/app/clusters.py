@@ -54,6 +54,7 @@ class ClusterRef:
     context: str
     exec_command: Optional[str] = None  # auth plugin the context's user runs, if any
     exec_plugin: Optional[str] = None  # kubectl plugin that command needs, e.g. "oidc-login"
+    server: Optional[str] = None  # API server URL, for advice when the VM is unreachable
 
     def api_client(self) -> client.ApiClient:
         """A fresh client per check. Exec logins go through execauth.SafeExecProvider (shared, cached)."""
@@ -114,9 +115,17 @@ def _exec_info(doc: dict, ctx: dict) -> tuple[Optional[str], Optional[str]]:
     return None, None
 
 
+def _server(doc: dict, ctx: dict) -> Optional[str]:
+    cluster_name = (ctx.get("context") or {}).get("cluster")
+    for c in doc.get("clusters") or []:
+        if (c or {}).get("name") == cluster_name:
+            return ((c.get("cluster") or {}).get("server")) or None
+    return None
+
+
 def discover_clusters(settings: Settings) -> list[ClusterRef]:
     execauth.install(settings.auth_plugin_timeout_seconds)
-    found: list[tuple[Path, str, tuple[Optional[str], Optional[str]]]] = []  # (file, context, (command, plugin))
+    found: list[tuple[Path, str, tuple[Optional[str], Optional[str]], Optional[str]]] = []  # (file, context, (command, plugin), server)
     seen_files: set[str] = set()
     ui_names = load_names(Path(settings.kubeconfig_dir))
     for source in [*settings.kubeconfigs, settings.kubeconfig_dir]:  # the app's own folder is always included
@@ -137,16 +146,16 @@ def discover_clusters(settings: Settings) -> list[ClusterRef]:
             for ctx in doc["contexts"]:
                 ctx_name = (ctx or {}).get("name")
                 if ctx_name:
-                    found.append((f, ctx_name, _exec_info(doc, ctx)))
+                    found.append((f, ctx_name, _exec_info(doc, ctx), _server(doc, ctx)))
 
     # Ids are the context name; if two files share a context name, add the file stem.
     ctx_counts: dict[str, int] = {}
-    for _, ctx, _ in found:
+    for _, ctx, _, _ in found:
         ctx_counts[ctx] = ctx_counts.get(ctx, 0) + 1
 
     refs: list[ClusterRef] = []
     used_ids: set[str] = set()
-    for f, ctx, (exec_cmd, exec_plugin) in found:
+    for f, ctx, (exec_cmd, exec_plugin), server in found:
         base = _slug(ctx) if ctx_counts[ctx] == 1 else _slug(f"{f.stem[:12]}-{ctx}")
         cid, n = base, 2
         while cid in used_ids:
@@ -156,5 +165,5 @@ def discover_clusters(settings: Settings) -> list[ClusterRef]:
         if not display:
             display = ctx if ctx_counts[ctx] == 1 else f"{ctx} ({f.name[:12]})"
         refs.append(ClusterRef(id=cid, name=display, kubeconfig=str(f), context=ctx,
-                               exec_command=exec_cmd, exec_plugin=exec_plugin))
+                               exec_command=exec_cmd, exec_plugin=exec_plugin, server=server))
     return refs
