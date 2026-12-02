@@ -409,6 +409,10 @@ a.vm-card:hover { border-color: var(--hairline-strong); box-shadow: 0 3px 10px r
 .vm-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 18px; flex-wrap: wrap; }
 .vm-header h1 { font-size: 30px; font-weight: 800; overflow-wrap: anywhere; line-height: 1.2; }
 .vm-header .meta { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--ink-2); font-size: 15.5px; font-weight: 500; }
+.key-versions { display: flex; flex-wrap: wrap; gap: 10px 32px; margin: 14px 0 0; }
+.key-version { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.key-version dt { font-size: 16px; font-weight: 700; color: var(--ink-2); white-space: nowrap; }
+.key-version dd { margin: 0; display: flex; align-items: center; gap: 10px; min-width: 0; }
 .vm-header-status { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; max-width: 620px; }
 .vm-header-status .reason { font-size: 15.5px; font-weight: 700; text-align: right; color: var(--ink-c); }
 .vm-top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; }

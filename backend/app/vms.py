@@ -30,6 +30,16 @@ class VersionDrift(BaseModel):
     usual_digest: Optional[str] = None
 
 
+class KeyVersion(BaseModel):
+    """A version shown at the top of the VM page, e.g. "Software Version" = automation-system-management's."""
+
+    label: str
+    service: str  # service name, as configured
+    found: bool = False  # the service runs on this VM
+    version: Optional[str] = None
+    usual: Optional[str] = None  # the version most VMs run, when this VM differs
+
+
 class VMSummary(BaseModel):
     key: str  # "<cluster_id>/<node or _>"
     cluster_id: str
@@ -52,6 +62,7 @@ class VMSummary(BaseModel):
     counts: Counts = Field(default_factory=Counts)
     main_version: Optional[str] = None
     version_drift: list[VersionDrift] = Field(default_factory=list)
+    key_versions: list[KeyVersion] = Field(default_factory=list)
     advice: Optional[str] = None  # title of the most important recommendation
     advice_severity: Optional[str] = None
     advice_count: int = 0
@@ -212,6 +223,24 @@ def fleet_digests(details: list[VMDetail], fleet: dict[str, str]) -> dict[str, s
             if s.id in fleet and s.version == fleet[s.id] and s.image_digest:
                 seen[s.id].append(s.image_digest)
     return {sid: d for sid, digests in seen.items() if len(digests) >= 2 and (d := majority(digests))}
+
+
+def add_key_versions(vm: VMSummary, services: list[ServiceInfo], wanted: dict[str, str],
+                     fleet: Optional[dict[str, str]] = None) -> None:
+    """Fills vm.key_versions: for each label, the version of the service with that name on this VM.
+    The name is matched in any namespace; if several match, the one with the most pods wins."""
+    fleet = fleet or {}
+    out = []
+    for label, name in wanted.items():
+        matches = sorted((s for s in services if s.name == name), key=lambda s: -len(s.pods))
+        if not matches:
+            out.append(KeyVersion(label=label, service=name))
+            continue
+        s = matches[0]
+        usual = fleet.get(s.id)
+        out.append(KeyVersion(label=label, service=name, found=True, version=s.version,
+                              usual=usual if usual and usual != s.version else None))
+    vm.key_versions = out
 
 
 def add_drift(vm: VMSummary, services: list[ServiceInfo], fleet: dict[str, str],

@@ -29,7 +29,7 @@ def _demo_vms():
 def test_demo_fleet_scenarios():
     vms = _demo_vms()
     assert len(vms) == 10
-    assert vms["sim-vm-01"].status == "healthy" and vms["sim-vm-01"].counts.services == 18
+    assert vms["sim-vm-01"].status == "healthy" and vms["sim-vm-01"].counts.services == 20
     assert vms["sim-vm-03"].counts.pods_evicted == 3 and "MemoryPressure" in vms["sim-vm-03"].bad_conditions
     assert vms["sim-vm-06"].status == "unreachable" and vms["sim-vm-06"].services == []
     assert vms["sim-vm-10"].reason.startswith("Cordoned")
@@ -41,7 +41,7 @@ def test_demo_fleet_scenarios():
     # drift: vm-04 runs a different physics-engine, vm-07 an older project everywhere
     assert [(d.service, d.version, d.usual) for d in vms["sim-vm-04"].version_drift] == [
         ("simulation/physics-engine", "2.5.0-rc1", "2.4.1")]
-    assert vms["sim-vm-07"].main_version == "2.3.8" and len(vms["sim-vm-07"].version_drift) == 13
+    assert vms["sim-vm-07"].main_version == "2.3.8" and len(vms["sim-vm-07"].version_drift) == 15
     assert vms["sim-vm-01"].version_drift == []
 
     # images: vm-02 pulled another build of terrain-service under the same tag; vm-08 cannot pull
@@ -85,3 +85,21 @@ def test_demo_api(tmp_path):
         assert len(api.get("/api/clusters/sim-vm-03/history").json()) >= 95  # 24 h of 15-min checks
         assert any(c["new_status"] == "evicted" for c in api.get("/api/clusters/sim-vm-03/changes").json())
         assert api.post("/api/refresh").json() == {"checked": 10}
+
+
+def test_key_versions(tmp_path):
+    settings = Settings(kubeconfigs=[], db_path=str(tmp_path / "x.db"))
+    with TestClient(create_app(settings, start_scheduler=False, demo=True)) as api:
+        kv = {k["label"]: k for k in api.get("/api/vms/sim-vm-03/sim-vm-03").json()["key_versions"]}
+        assert list(kv) == ["Software Version", "Language Pack Version"]
+        assert (kv["Software Version"]["service"], kv["Software Version"]["version"]) == (
+            "automation-system-management", "1.2.0.3675723")
+        assert kv["Language Pack Version"]["version"] == "3.8.0.1204" and kv["Language Pack Version"]["usual"] is None
+        # sim-vm-07 is on the previous release: flagged against what most VMs run
+        old = {k["label"]: k for k in api.get("/api/vms/sim-vm-07/sim-vm-07").json()["key_versions"]}
+        assert (old["Software Version"]["version"], old["Software Version"]["usual"]) == ("1.1.9.3600112", "1.2.0.3675723")
+        # an unreachable VM still lists the labels, without versions
+        down = api.get("/api/vms/sim-vm-06/_").json()["key_versions"]
+        assert [k["found"] for k in down] == [False, False]
+        # the overview carries them too
+        assert all(len(v["key_versions"]) == 2 for v in api.get("/api/overview").json()["vms"])

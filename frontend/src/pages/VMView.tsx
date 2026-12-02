@@ -109,6 +109,30 @@ export function VMView({ clusterId, node, intervalMinutes, refreshKey }: Props) 
               <span key={m}>{m}</span>
             ))}
           </div>
+          {vm.reachable && vm.node && vm.key_versions.length > 0 && (
+            <dl className="key-versions">
+              {vm.key_versions.map((k) => (
+                <div className="key-version" key={k.label}>
+                  <dt>{k.label}:</dt>
+                  <dd>
+                    {k.found ? (
+                      <span
+                        className={`version-tag big ${k.usual ? "drift" : ""}`}
+                        title={`${k.service}${k.usual ? `\nMost VMs run ${ver(k.usual)}` : ""}`}
+                      >
+                        {ver(k.version)}
+                      </span>
+                    ) : (
+                      <span className="faint" title={`${k.service} is not running on this VM`}>
+                        not found
+                      </span>
+                    )}
+                    {k.usual && <span className="drift-note small">≠ most VMs run {ver(k.usual)}</span>}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          )}
         </div>
         <div className="vm-header-status">
           <StatusBadge status={vm.status} size="lg" />

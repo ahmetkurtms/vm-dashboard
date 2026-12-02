@@ -37,6 +37,11 @@ class Settings(BaseModel):
     max_parallel_clusters: int = 8
     # Advice shown for each kind of problem. The team edits this file; changes apply without a restart.
     recommendations_file: str = str(REPO_ROOT / "recommendations.yaml")
+    # Versions shown at the top of each VM page: label -> name of the service whose version it is.
+    key_versions: dict[str, str] = Field(default_factory=lambda: {
+        "Software Version": "automation-system-management",
+        "Language Pack Version": "static-content-server",
+    })
 
 
 def default_kubeconfig_sources() -> list[str]:

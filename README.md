@@ -11,6 +11,8 @@ Kubernetes desktop client. It reads ordinary kubeconfig files and runs a read-on
   versions) nothing is flagged, since no VM is the odd one out. A sidebar lists all VMs, worst first, and the
   app follows the system light/dark theme or one you pick.
 - **VM page:**
+  - **Software Version** and **Language Pack Version** at the top: the versions of `automation-system-management`
+    and `static-content-server` on that VM (set by `key_versions`), in amber when most VMs run another one.
   - **The VM:** its conditions (Ready, memory/disk/PID pressure) and CPU/memory usage.
   - **Services:** one box per Deployment, StatefulSet, DaemonSet or CronJob, showing its **version**, with
     every pod of that service inside, coloured by health. Evicted pods are purple with a dashed border.
@@ -126,6 +128,8 @@ Copy `config.example.yaml` to `config.yaml`. Every setting is optional.
 | `display_names` | – | Friendlier names, keyed by cluster id or context name. These override names set in the app |
 | `pending_grace_minutes` | 5 | A pod Pending for longer than this is flagged |
 | `usage_warning_percent` | 90 | A VM above this CPU or memory % is flagged |
+| `recommendations_file` | `recommendations.yaml` | The advice shown under Recommended actions |
+| `key_versions` | Software Version: `automation-system-management`, Language Pack Version: `static-content-server` | Versions shown at the top of each VM page: a label and the service (by name) whose version it is. Flagged in amber when most VMs run another version |
 
 The kubeconfig list is re-read on every check, so a new file in `kubeconfigs/` shows up at the next
 check. You still need to restart the app after changing `config.yaml`.

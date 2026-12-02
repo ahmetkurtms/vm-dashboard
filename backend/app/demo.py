@@ -10,7 +10,7 @@ started, so the history strip and change log have something to show:
   sim-vm-04  bad rollout of physics-engine 2.5.0-rc1 -> CrashLoopBackOff, mixed versions
   sim-vm-05  disk pressure -> evicted pod, database not ready
   sim-vm-06  unreachable (API timeout)
-  sim-vm-07  healthy, but still on the previous project version
+  sim-vm-07  healthy, but still on the previous project version (older Software / Language Pack Version too)
   sim-vm-08  comms-gateway 2.4.2 cannot be pulled (ImagePullBackOff); api-gateway OOMKilled once
   sim-vm-09  last nightly report job failed
   sim-vm-10  cordoned for maintenance
@@ -50,7 +50,14 @@ class Svc:
     namespace: str = PROJECT
 
 
+SOFTWARE_VERSION = "1.2.0.3675723"  # automation-system-management: "Software Version" on the VM page
+LANGUAGE_PACK_VERSION = "3.8.0.1204"  # static-content-server: "Language Pack Version"
+# sim-vm-07 is still on the previous release
+PREVIOUS = {"automation-system-management": "1.1.9.3600112", "static-content-server": "3.7.2.1150"}
+
 SERVICES = [
+    Svc("automation-system-management", "Deployment", 2, 230, 640, version=SOFTWARE_VERSION),
+    Svc("static-content-server", "Deployment", 1, 20, 96, version=LANGUAGE_PACK_VERSION),
     Svc("api-gateway", "Deployment", 2, 140, 380),
     Svc("web-ui", "Deployment", 2, 25, 120),
     Svc("sim-orchestrator", "Deployment", 1, 320, 900),
@@ -274,6 +281,8 @@ class _Builder:
 
 
 def _project_version(vm: DemoVM, s: Svc) -> str:
+    if vm.name == "sim-vm-07" and s.name in PREVIOUS:
+        return PREVIOUS[s.name]
     if s.version:
         return s.version
     return "2.3.8" if vm.name == "sim-vm-07" else PROJECT_VERSION

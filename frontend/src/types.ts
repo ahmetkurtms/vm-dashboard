@@ -134,6 +134,14 @@ export interface ClusterSnapshot {
   events: WarningEvent[];
 }
 
+export interface KeyVersion {
+  label: string;
+  service: string; // service name
+  found: boolean; // the service runs on this VM
+  version: string | null;
+  usual: string | null; // the version most VMs run, when this VM differs
+}
+
 export interface VersionDrift {
   service: string;
   version: string | null;
@@ -166,6 +174,7 @@ export interface VMSummary {
   counts: Counts;
   main_version: string | null;
   version_drift: VersionDrift[];
+  key_versions: KeyVersion[]; // e.g. Software Version, Language Pack Version (config: key_versions)
   advice: string | null; // title of the most important recommendation
   advice_severity: Severity | null;
   advice_count: number;

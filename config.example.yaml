@@ -43,3 +43,8 @@ usage_warning_percent: 90
 
 # The advice shown under "Recommended actions". Edit that file to add your own fixes (no restart needed).
 recommendations_file: recommendations.yaml
+
+# Versions shown at the top of each VM page: label -> the service whose version it is (matched by name).
+key_versions:
+  Software Version: automation-system-management
+  Language Pack Version: static-content-server

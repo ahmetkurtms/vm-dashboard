@@ -20,7 +20,7 @@ from .models import ClusterSnapshot
 from .scheduler import Monitor
 from .store import Store
 from .recommendations import Catalog, VMContext, count_all, recommend
-from .vms import NO_NODE, VMDetail, add_drift, fleet_digests, fleet_versions, vms_of
+from .vms import NO_NODE, VMDetail, add_drift, add_key_versions, fleet_digests, fleet_versions, vms_of
 
 log = logging.getLogger(__name__)
 
@@ -138,6 +138,7 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
         digests = fleet_digests(details, fleet)
         for vm in details:
             add_drift(vm, vm.services, fleet, digests)
+            add_key_versions(vm, vm.services, settings.key_versions, fleet)
             vm.fleet_versions = {s.id: fleet[s.id] for s in vm.services if s.id in fleet}
             vm.fleet_digests = {s.id: digests[s.id] for s in vm.services if s.id in digests}
             add_recommendations(vm)

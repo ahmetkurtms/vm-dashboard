@@ -183,7 +183,7 @@ def test_demo_api_has_recommendations(tmp_path):
     assert "recommendations" not in by["sim-vm-05"]  # details only on the VM page
     assert by["sim-vm-05"]["advice"] == "sim-vm-05 is low on disk (DiskPressure)"
     assert by["sim-vm-01"]["advice"] is None and by["sim-vm-01"]["advice_count"] == 0
-    assert by["sim-vm-07"]["advice"].startswith("13 service(s)")
+    assert by["sim-vm-07"]["advice"].startswith("15 service(s)")
 
     vm = c.get("/api/vms/sim-vm-05/sim-vm-05").json()
     root = vm["recommendations"][0]
