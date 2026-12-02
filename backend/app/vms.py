@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from .health import classify_service, worst
 from .models import ClusterSnapshot, Counts, NodeInfo, ServiceInfo, Status, WarningEvent
 from .recommendations import Recommendation
-from .versions import most_common
+from .versions import majority, most_common
 
 NO_NODE = "_"  # URL placeholder for a cluster whose nodes are unknown (unreachable / not checked yet)
 
@@ -189,14 +189,15 @@ def vms_of(snap: ClusterSnapshot, detail: bool = False) -> list[VMSummary | VMDe
 
 
 def fleet_versions(details: list[VMDetail]) -> dict[str, str]:
-    """For each service (namespace/kind/name), the version most VMs run. Only for services on 2+ VMs."""
+    """For each service (namespace/kind/name), the version most VMs run. Only for services on 2+ VMs
+    where one version clearly leads; on a tie no VM is flagged, since none is the odd one out."""
     seen: dict[str, list[Optional[str]]] = defaultdict(list)
     for vm in details:
         for s in vm.services:
             seen[s.id].append(s.version)
     out = {}
     for sid, versions in seen.items():
-        usual = most_common(versions)
+        usual = majority(versions)
         if usual and len(versions) >= 2:
             out[sid] = usual
     return out
@@ -210,7 +211,7 @@ def fleet_digests(details: list[VMDetail], fleet: dict[str, str]) -> dict[str, s
         for s in vm.services:
             if s.id in fleet and s.version == fleet[s.id] and s.image_digest:
                 seen[s.id].append(s.image_digest)
-    return {sid: d for sid, digests in seen.items() if len(digests) >= 2 and (d := most_common(digests))}
+    return {sid: d for sid, digests in seen.items() if len(digests) >= 2 and (d := majority(digests))}
 
 
 def add_drift(vm: VMSummary, services: list[ServiceInfo], fleet: dict[str, str],

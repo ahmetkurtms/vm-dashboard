@@ -1,8 +1,9 @@
+import { Check, ChevronRight, Lightbulb, Minus, X } from "lucide-react";
 import { useEffect } from "react";
-import { IMAGE_ICON, IMAGE_LABEL, IMAGE_TONE, age, bytes, clockTime, cores, ver } from "../format";
+import { IMAGE_LABEL, IMAGE_TONE, age, bytes, clockTime, cores, ver } from "../format";
 import type { PodInfo, Recommendation, ServiceInfo } from "../types";
-import { SEVERITY_ICON, Steps } from "./Recommendations";
-import { StatusBadge } from "./StatusBadge";
+import { RecDetails, SeverityIcon } from "./Recommendations";
+import { StatusBadge, StatusIcon } from "./StatusBadge";
 
 interface Props {
   pod: PodInfo;
@@ -30,7 +31,7 @@ export function PodDrawer({ pod, service, recommendations, onClose }: Props) {
             <h2 className="drawer-title">{pod.name}</h2>
           </div>
           <button className="btn ghost" onClick={onClose} aria-label="Close">
-            ✕
+            <X size={18} aria-hidden />
           </button>
         </header>
 
@@ -75,26 +76,13 @@ export function PodDrawer({ pod, service, recommendations, onClose }: Props) {
         {recommendations.map((r) => (
           <details className={`rec sev-${r.severity}`} key={r.key}>
             <summary>
-              <span className={`sev-icon sev-${r.severity}`} aria-hidden>
-                {SEVERITY_ICON[r.severity]}
-              </span>
-              <span className="rec-title">💡 What to do: {r.title}</span>
+              <ChevronRight size={16} className="chev" aria-hidden />
+              <Lightbulb size={16} className="recs-bulb" aria-hidden />
+              <SeverityIcon severity={r.severity} />
+              <span className="rec-title">What to do: {r.title}</span>
             </summary>
             <div className="rec-body">
-              {r.why.length > 0 && (
-                <div>
-                  <div className="rec-label">Why</div>
-                  <ul className="rec-why">
-                    {r.why.map((w, i) => (
-                      <li key={i}>{w}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              <div>
-                <div className="rec-label">What to do</div>
-                <Steps steps={r.steps} />
-              </div>
+              <RecDetails rec={r} />
             </div>
           </details>
         ))}
@@ -115,8 +103,8 @@ export function PodDrawer({ pod, service, recommendations, onClose }: Props) {
             <dt>Digest</dt>
             <dd className="mono small">{c.image_digest ?? <span className="muted">none (image not pulled)</span>}</dd>
             <dt>Pulled</dt>
-            <dd className={`text-${IMAGE_TONE[c.image_status]}`}>
-              {IMAGE_ICON[c.image_status]} {IMAGE_LABEL[c.image_status]}
+            <dd className={`image-status text-${IMAGE_TONE[c.image_status]}`}>
+              <StatusIcon status={IMAGE_TONE[c.image_status]} size={15} /> {IMAGE_LABEL[c.image_status]}
               {c.image_status !== "pulled" && c.state === "waiting" && c.reason ? ` (${c.reason})` : ""}
             </dd>
             <dt>Pull policy</dt>
@@ -159,7 +147,7 @@ export function PodDrawer({ pod, service, recommendations, onClose }: Props) {
                   {c.state}
                   {c.reason ? ` (${c.reason})` : ""}
                 </td>
-                <td>{c.ready ? "✓ yes" : "✕ no"}</td>
+                <td>{c.ready ? <span className="text-healthy"><Check size={13} aria-hidden /> yes</span> : <span className="text-unhealthy"><Minus size={13} aria-hidden /> no</span>}</td>
                 <td className="num">{c.restarts}</td>
                 <td>{c.last_termination_reason ?? "–"}</td>
               </tr>

@@ -1,8 +1,15 @@
+import { Check, ChevronRight, CircleX, Copy, Info, Lightbulb, TriangleAlert, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 import type { Recommendation, RecommendationStep, Severity } from "../types";
 
-export const SEVERITY_ICON: Record<Severity, string> = { critical: "✕", warning: "!", info: "i" };
+const SEVERITY_ICONS: Record<Severity, LucideIcon> = { critical: CircleX, warning: TriangleAlert, info: Info };
 export const SEVERITY_LABEL: Record<Severity, string> = { critical: "Critical", warning: "Warning", info: "Info" };
+
+/** Severity icon in the severity colour, labelled for screen readers (never colour alone). */
+export function SeverityIcon({ severity, size = 17 }: { severity: Severity; size?: number }) {
+  const Icon = SEVERITY_ICONS[severity];
+  return <Icon className={`sev-icon sev-${severity}`} size={size} strokeWidth={2.25} role="img" aria-label={SEVERITY_LABEL[severity]} />;
+}
 
 /** Every recommendation, including the ones nested under a root cause. */
 export function flatten(recs: Recommendation[]): Recommendation[] {
@@ -31,7 +38,8 @@ function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <button
-      className="btn ghost copy-btn"
+      type="button"
+      className="btn copy-btn"
       onClick={() => {
         navigator.clipboard.writeText(text).then(() => {
           setCopied(true);
@@ -40,8 +48,38 @@ function CopyButton({ text }: { text: string }) {
       }}
       aria-label="Copy command"
     >
-      {copied ? "✓ Copied" : "Copy"}
+      {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
+      {copied ? "Copied" : "Copy"}
     </button>
+  );
+}
+
+/** Why + what to do, shared by the panel and the pod drawer. */
+export function RecDetails({ rec }: { rec: Recommendation }) {
+  return (
+    <>
+      {rec.why.length > 0 && (
+        <div>
+          <div className="rec-label">Why</div>
+          <ul className="rec-why">
+            {rec.why.map((w, i) => (
+              <li key={i}>{w}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {rec.steps.length > 0 && (
+        <div>
+          <div className="rec-label">What to do</div>
+          <Steps steps={rec.steps} />
+        </div>
+      )}
+      {rec.docs && (
+        <a className="btn link small" href={rec.docs} target="_blank" rel="noreferrer">
+          Read more ↗
+        </a>
+      )}
+    </>
   );
 }
 
@@ -55,7 +93,7 @@ export function Steps({ steps }: { steps: RecommendationStep[] }) {
             {s.text}
             {s.destructive && (
               <span className="destructive" title="This changes the cluster. Check before you run it.">
-                ⚠ changes the cluster
+                <TriangleAlert size={13} aria-hidden /> changes the cluster
               </span>
             )}
           </div>
@@ -76,9 +114,8 @@ function RecCard({ rec, nested = false }: { rec: Recommendation; nested?: boolea
   return (
     <details className={`rec sev-${rec.severity} ${nested ? "nested" : ""}`} id={recId(rec.key)}>
       <summary>
-        <span className={`sev-icon sev-${rec.severity}`} aria-label={SEVERITY_LABEL[rec.severity]}>
-          {SEVERITY_ICON[rec.severity]}
-        </span>
+        <ChevronRight size={16} className="chev" aria-hidden />
+        <SeverityIcon severity={rec.severity} />
         <span className="rec-title">{rec.title}</span>
         {consequences > 0 && (
           <span className="rec-badge" title="Problems on this VM that this one causes">
@@ -87,27 +124,7 @@ function RecCard({ rec, nested = false }: { rec: Recommendation; nested?: boolea
         )}
       </summary>
       <div className="rec-body">
-        {rec.why.length > 0 && (
-          <div>
-            <div className="rec-label">Why</div>
-            <ul className="rec-why">
-              {rec.why.map((w, i) => (
-                <li key={i}>{w}</li>
-              ))}
-            </ul>
-          </div>
-        )}
-        {rec.steps.length > 0 && (
-          <div>
-            <div className="rec-label">What to do</div>
-            <Steps steps={rec.steps} />
-          </div>
-        )}
-        {rec.docs && (
-          <a className="small" href={rec.docs} target="_blank" rel="noreferrer">
-            Read more ↗
-          </a>
-        )}
+        <RecDetails rec={rec} />
         {consequences > 0 && (
           <div className="rec-explained">
             <div className="rec-label">Caused by this. They clear up when it is fixed</div>
@@ -133,21 +150,22 @@ export function RecommendationsPanel({ recommendations, error }: Props) {
   return (
     <details className={`panel recs ${top ? `sev-${top.severity}` : ""}`}>
       <summary className="recs-summary">
-        <span aria-hidden>💡</span>
-        <strong>Recommended actions</strong>
-        <span className="recs-count">
+        <ChevronRight size={18} className="chev" aria-hidden />
+        <Lightbulb size={18} className="recs-bulb" aria-hidden />
+        <span className="panel-title">Recommended actions</span>
+        <span className="chip recs-count">
           {recommendations.length}
           {critical > 0 && ` · ${critical} critical`}
         </span>
-        {top && <span className="recs-top">{top.title}</span>}
-        <span className="recs-open muted small" aria-hidden />
+        {top && <span className="recs-top ellipsis">{top.title}</span>}
+        <span className="recs-open small" aria-hidden />
       </summary>
       <div className="recs-list">
         {error && <div className="note-box small">{error}</div>}
         {recommendations.map((r) => (
           <RecCard key={r.key} rec={r} />
         ))}
-        <p className="muted small rec-foot">
+        <p className="faint small rec-foot">
           Suggestions only: the dashboard changes nothing. Click an item to see why and what to do. The advice comes
           from <code>recommendations.yaml</code>, which your team can edit.
         </p>

@@ -108,3 +108,12 @@ def most_common(values: Iterable[Optional[str]]) -> Optional[str]:
         return None
     best = max(counts.values())
     return sorted(v for v, n in counts.items() if n == best)[0]
+
+
+def majority(values: Iterable[Optional[str]]) -> Optional[str]:
+    """The version more VMs run than any other one, or None on a tie (e.g. 2 VMs on 2 versions):
+    then no VM can be called the odd one out."""
+    counts = Counter(v for v in values if v).most_common(2)
+    if not counts or (len(counts) == 2 and counts[0][1] == counts[1][1]):
+        return None
+    return counts[0][0]

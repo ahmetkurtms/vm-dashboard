@@ -1,29 +1,28 @@
-import { IMAGE_LABEL, STATUS_ICON, STATUS_LABEL, shortDigest, ver } from "../format";
+import { Lightbulb } from "lucide-react";
+import { IMAGE_LABEL, STATUS_LABEL, shortDigest, ver } from "../format";
 import type { PodInfo, Recommendation, ServiceInfo } from "../types";
 import { showRecommendation } from "./Recommendations";
-import { StatusBadge } from "./StatusBadge";
+import { StatusBadge, StatusIcon } from "./StatusBadge";
 
-function PodChip({ pod, serviceVersion, onClick }: { pod: PodInfo; serviceVersion: string | null; onClick: () => void }) {
+/** One compact, full-width row per pod: icon, short name, state on the right. */
+function PodRow({ pod, serviceVersion, onClick }: { pod: PodInfo; serviceVersion: string | null; onClick: () => void }) {
   const label = pod.status === "healthy" ? pod.reason ?? "Running" : pod.reason ?? STATUS_LABEL[pod.status];
   const otherVersion = pod.version && pod.version !== serviceVersion ? pod.version : null;
   return (
-    <button
-      className={`pod-chip s-${pod.status}`}
-      onClick={onClick}
-      title={`${pod.name}\n${STATUS_LABEL[pod.status]}: ${label}${pod.message ? `\n${pod.message}` : ""}\nVersion: ${ver(pod.version)}\nImage: ${IMAGE_LABEL[pod.image_status]} ${pod.image_digest ?? ""}`}
-    >
-      <span className="pod-icon" aria-hidden>
-        {STATUS_ICON[pod.status]}
-      </span>
-      <span className="pod-text">
-        <span className="pod-name">{shortPodName(pod.name)}</span>
-        <span className="pod-meta">
-          {label}
-          {pod.restarts > 0 && ` · ↻${pod.restarts}`}
-          {otherVersion && <span className="pod-version"> · {ver(otherVersion)}</span>}
-        </span>
-      </span>
-    </button>
+    <li>
+      <button
+        type="button"
+        className={`pod-row s-${pod.status}`}
+        onClick={onClick}
+        title={[pod.name, `${STATUS_LABEL[pod.status]}: ${label}`, pod.message, `Version: ${ver(pod.version)}`, `Image: ${IMAGE_LABEL[pod.image_status]} ${pod.image_digest ?? ""}`].filter(Boolean).join("\n")}
+      >
+        <StatusIcon status={pod.status} />
+        <span className="pod-name ellipsis">{shortPodName(pod.name)}</span>
+        {otherVersion && <span className="pod-version">{ver(otherVersion)}</span>}
+        {pod.restarts > 0 && <span className="pod-restarts">↻ {pod.restarts}</span>}
+        <span className={`pod-state ${pod.status === "healthy" ? "" : `text-${pod.status}`}`}>{label}</span>
+      </button>
+    </li>
   );
 }
 
@@ -48,28 +47,25 @@ export function ServiceBox({ service, usualVersion, usualDigest, advice, onPodCl
   const mixed = service.pod_versions.length > 1;
   const drift = usualVersion && service.version !== usualVersion;
   const buildDrift = !drift && usualDigest && service.image_digest && service.image_digest !== usualDigest;
-  const active = service.pods.filter((p) => p.status !== "evicted").length;
   return (
-    <article className={`card service-box border-${service.status}`}>
+    <article className={`card service-box s-${service.status} ${service.status !== "healthy" ? "has-problem" : ""}`}>
       <header className="card-head">
         <div className="card-title-wrap">
-          <div className="muted small">
-            {service.namespace} · {service.kind}
-          </div>
           <h3 className="card-title" title={service.name}>
             {service.name}
           </h3>
-          <span className={`version-tag ${drift ? "drift" : ""}`} title={service.images.join("\n")}>
-            {ver(service.version)}
-          </span>
+          <div className="vm-version" style={{ marginTop: 3 }}>
+            <span className={`version-tag ${drift ? "drift" : ""}`} title={service.images.join("\n")}>
+              {ver(service.version)}
+            </span>
+            <span className="service-meta">
+              {service.namespace} · {service.kind}
+            </span>
+          </div>
         </div>
         <div className="service-right">
-          <StatusBadge status={service.status} size="sm" />
-          {advice && (
-            <button className="advice-link small" onClick={() => showRecommendation(advice.key)} title={advice.title}>
-              💡 What to do
-            </button>
-          )}
+          <StatusBadge status={service.status} />
+          {advice && <AdviceLink advice={advice} />}
           {service.desired != null && (
             <span className="replicas" title="ready / desired replicas">
               {service.ready}/{service.desired} ready
@@ -77,18 +73,7 @@ export function ServiceBox({ service, usualVersion, usualDigest, advice, onPodCl
           )}
         </div>
       </header>
-      <div className="image-line small" title={[...service.images, ...service.image_digests].join("\n")}>
-        {active === 0 ? (
-          <span className="muted">Image: no running pods</span>
-        ) : service.pods_pull_failed > 0 ? (
-          <span className="text-unhealthy">✕ Image pull failed on {service.pods_pull_failed} pod(s)</span>
-        ) : service.pods_pulled === active ? (
-          <span className="text-healthy">✓ Image pulled</span>
-        ) : (
-          <span className="muted">… Image pulled on {service.pods_pulled}/{active} pods</span>
-        )}
-        {service.image_digest && <span className="mono muted"> {shortDigest(service.image_digest)}</span>}
-      </div>
+      <ImageLine service={service} />
       {(drift || mixed || buildDrift || service.mixed_builds) && (
         <div className="version-notes small">
           {drift && (
@@ -124,13 +109,55 @@ export function ServiceBox({ service, usualVersion, usualDigest, advice, onPodCl
           )}
         </div>
       )}
-      <div className="pods">
+      <ul className="pod-list">
         {pods.map((p) => (
-          <PodChip key={p.name} pod={p} serviceVersion={service.version} onClick={() => onPodClick(p)} />
+          <PodRow key={p.name} pod={p} serviceVersion={service.version} onClick={() => onPodClick(p)} />
         ))}
-        {service.pods.length === 0 && <span className="muted small">No pods</span>}
-        {hidden > 0 && <span className="muted small">+{hidden} healthy pod(s) hidden</span>}
-      </div>
+        {service.pods.length === 0 && <li className="pod-list-note">No pods</li>}
+        {hidden > 0 && <li className="pod-list-note">+{hidden} healthy pod(s) hidden</li>}
+      </ul>
     </article>
+  );
+}
+
+/** "What to do" link that opens the matching item in the Recommended actions panel. */
+export function AdviceLink({ advice }: { advice: Recommendation }) {
+  return (
+    <button
+      type="button"
+      className="btn link small advice-link"
+      onClick={(e) => {
+        e.stopPropagation();
+        showRecommendation(advice.key);
+      }}
+      title={advice.title}
+    >
+      <Lightbulb size={15} aria-hidden /> What to do
+    </button>
+  );
+}
+
+/** Whether this VM pulled the service's image, and the digest it pulled. */
+export function ImageLine({ service }: { service: ServiceInfo }) {
+  const active = service.pods.filter((p) => p.status !== "evicted").length;
+  return (
+    <div className="image-line" title={[...service.images, ...service.image_digests].join("\n")}>
+      {active === 0 ? (
+        <span className="faint">Image: no running pods</span>
+      ) : service.pods_pull_failed > 0 ? (
+        <span className="text-unhealthy">
+          <StatusIcon status="unhealthy" size={15} /> Image pull failed on {service.pods_pull_failed} pod(s)
+        </span>
+      ) : service.pods_pulled === active ? (
+        <span className="muted">
+          <StatusIcon status="healthy" size={15} /> Image pulled
+        </span>
+      ) : (
+        <span className="muted">
+          <StatusIcon status="pending" size={15} /> Image pulled on {service.pods_pulled}/{active} pods
+        </span>
+      )}
+      {service.image_digest && <span className="faint">{shortDigest(service.image_digest)}</span>}
+    </div>
   );
 }

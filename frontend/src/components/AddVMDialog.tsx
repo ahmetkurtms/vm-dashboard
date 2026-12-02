@@ -1,3 +1,4 @@
+import { X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { AddKubeconfigResult, KubeconfigCheck } from "../types";
@@ -102,7 +103,7 @@ export function AddVMDialog({ onClose, onAdded }: Props) {
             <div className="muted small">Give the kubeconfig you use to connect to the VM. Each context in it becomes a VM.</div>
           </div>
           <button className="btn ghost" onClick={onClose} disabled={saving} aria-label="Close">
-            ✕
+            <X size={18} aria-hidden />
           </button>
         </header>
 

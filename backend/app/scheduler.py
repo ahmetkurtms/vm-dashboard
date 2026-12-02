@@ -51,6 +51,12 @@ class Monitor:
         )
         self._scheduler.start()
 
+    def reschedule(self, minutes: float) -> None:
+        """Applies a new check interval right away; the next check is `minutes` from now."""
+        self.settings.interval_minutes = minutes
+        if self._scheduler and self._scheduler.get_job(JOB_ID):
+            self._scheduler.reschedule_job(JOB_ID, trigger="interval", minutes=minutes)
+
     def stop(self) -> None:
         if self._scheduler:
             self._scheduler.shutdown(wait=False)

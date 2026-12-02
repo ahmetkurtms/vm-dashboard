@@ -4,9 +4,12 @@ A small web app that shows the health of the VMs and Kubernetes clusters we run,
 Kubernetes desktop client. It reads ordinary kubeconfig files and runs a read-only check every
 15 minutes.
 
-- **Main page:** one card per VM, with its status, CPU/memory, the project version it runs, and counts of
-  unhealthy, warning and **evicted** pods. Cards are flagged when a VM runs a service at a different version
-  from most other VMs.
+- **Main page:** pie charts of VM health and of pod status across all VMs (click a slice to filter), then
+  every VM as a sortable table or as cards: status, CPU/memory, the project version it runs, services, pods
+  and its issues (unhealthy/degraded services, **evicted** pods, node pressure). A VM is flagged when it runs a
+  service at a different version from most other VMs; when there is no majority (for example 2 VMs on 2
+  versions) nothing is flagged, since no VM is the odd one out. A sidebar lists all VMs, worst first, and the
+  app follows the system light/dark theme or one you pick.
 - **VM page:**
   - **The VM:** its conditions (Ready, memory/disk/PID pressure) and CPU/memory usage.
   - **Services:** one box per Deployment, StatefulSet, DaemonSet or CronJob, showing its **version**, with
@@ -15,12 +18,17 @@ Kubernetes desktop client. It reads ordinary kubeconfig files and runs a read-on
     (for example a rollout that is stuck).
   - **Warning events** from the last check window, and **recent changes** (for example "pod X
     evicted at 14:15").
-  - Each box shows whether the VM **pulled the image** and the digest it pulled. The **Images** view lists
-    every service's image, pulled digest, pull status, and whether other VMs pulled the same build.
+  - Each service shows whether the VM **pulled the image** and the digest it pulled. The **Images** view
+    (next to List and Cards) lists every service's image, pulled digest, pull status, and whether other VMs
+    pulled the same build.
   - Click a pod for details: its version, image, pulled digest, pull status and policy, reason, message,
     containers and restarts.
 - **Recommended actions:** for an unhealthy VM, the app suggests what to do, with commands ready to paste
   (see [Recommendations](#recommendations)).
+- **Settings page** (⚙ top right): theme, plus the `config.yaml` options as simple choices: check interval,
+  history length, warning thresholds, timeouts, namespaces to hide and VM display names. Changes apply right
+  away (no restart) and are written into `config.yaml`, keeping its comments. Kubeconfig paths and
+  `extra_path` are shown but can only be changed in the file, because they decide which login programs run.
 - **Add VM:** add VMs from the app by uploading a kubeconfig file or pasting its text.
 - **History:** every check is kept in SQLite (`data/dashboard.db`) for 7 days, and a 24-hour
   status strip appears on each VM page.
@@ -149,7 +157,8 @@ check. You still need to restart the app after changing `config.yaml`.
   - **Within a service:** if pods on the same version run different digests (a re-pushed tag), the service
     gets a warning.
   - **Across VMs:** if a VM runs the usual version but pulled a different digest than most VMs, it is flagged
-    as "different build". The VM's status stays the same.
+    as "different build". As with versions, a tie (no clear majority) flags nothing. The VM's status stays
+    the same.
 
   The VM page's **Images** view lists all of this in one table.
 - **CPU/memory usage** needs metrics-server in the cluster. Without it the VM cards say "metrics
@@ -159,7 +168,8 @@ check. You still need to restart the app after changing `config.yaml`.
 
 Each problem the app finds gets a suggestion: why it happens and what to do, with commands ready to paste.
 On the VM page they are under **Recommended actions**, collapsed until you click them. A pod's drawer shows the
-advice for that pod, and a service box with advice has a **💡 What to do** link.
+advice for that pod, and a service with advice has a **What to do** link (in the List and Cards views) that
+opens it. On the main page, a 💡 chip in a VM's Issues shows how many suggestions it has.
 
 **Root causes come first.** For example, DiskPressure evicts pods and blocks new ones from being scheduled,
 so it is shown once, with the evicted and unschedulable pods listed under it.

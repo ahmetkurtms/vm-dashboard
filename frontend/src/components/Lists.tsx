@@ -1,14 +1,14 @@
 import { clockTime, STATUS_LABEL, timeAgo } from "../format";
 import type { Change, HistoryPoint, Status, WarningEvent } from "../types";
-import { StatusDot } from "./StatusBadge";
+import { StatusIcon } from "./StatusBadge";
 
 export function EventsList({ events, windowMinutes }: { events: WarningEvent[]; windowMinutes: number }) {
   if (!events.length) return <p className="muted">No warning events in the last {windowMinutes} minutes.</p>;
   return (
-    <ul className="list">
+    <ul className="list scroll">
       {events.map((e, i) => (
         <li key={i} className="list-row">
-          <StatusDot status="warning" />
+          <StatusIcon status="warning" />
           <div className="list-main">
             <div>
               <strong>{e.reason}</strong> · {e.object_kind} {e.namespace ? `${e.namespace}/` : ""}
@@ -34,7 +34,7 @@ export function ChangesList({ changes, showCluster = false }: { changes: Change[
     <ul className="list">
       {changes.map((c, i) => (
         <li key={i} className="list-row">
-          <StatusDot status={c.new_status} />
+          <StatusIcon status={c.new_status} label={STATUS_LABEL[c.new_status]} />
           <div className="list-main">
             <div>
               <span className="kind-tag">{KIND_LABEL[c.kind]}</span> <strong>{c.name}</strong>
@@ -59,7 +59,7 @@ export function ChangesList({ changes, showCluster = false }: { changes: Change[
 export function HistoryStrip({ points }: { points: HistoryPoint[] }) {
   if (!points.length) return null;
   return (
-    <div className="history" aria-label="Cluster status at each check over the last 24 hours">
+    <div className="panel" aria-label="Cluster status at each check over the last 24 hours">
       <div className="history-ticks">
         {points.map((p, i) => (
           <span
@@ -69,9 +69,9 @@ export function HistoryStrip({ points }: { points: HistoryPoint[] }) {
           />
         ))}
       </div>
-      <div className="history-axis muted small">
+      <div className="history-axis faint small">
         <span>{clockTime(points[0].checked_at)}</span>
-        <span>last 24 h · {points.length} checks</span>
+        <span>Status over the last 24 h · {points.length} checks</span>
         <span>now</span>
       </div>
     </div>

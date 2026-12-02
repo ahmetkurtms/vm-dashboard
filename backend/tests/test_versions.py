@@ -1,6 +1,6 @@
 from app.health import classify_pod, classify_service
 from app.models import ServiceInfo
-from app.versions import explicit_tag, image_digest, image_tag, most_common, pod_version, workload_version
+from app.versions import explicit_tag, image_digest, image_tag, majority, most_common, pod_version, workload_version
 
 IMG = "registry.eu1-dev.example.com/dev/acu/automation-system-management:1.2.0.3675723"
 DIGEST = "sha256:d490cc9e711e2cfbf2c5db7e54aaf19d6433c3e16830d1bbbe4aa8b8567d52f4"
@@ -92,3 +92,11 @@ def test_same_version_different_builds_is_flagged():
                                        status="healthy", pods=pods))
     assert svc.mixed_builds and svc.status == "warning" and "different image builds" in svc.reason
     assert svc.image_digests == sorted([DIGEST, other]) and svc.pods_pulled == 2
+
+
+def test_majority_needs_a_clear_leader():
+    assert majority(["2.4.1", "2.4.1", "2.3.8", None]) == "2.4.1"
+    assert majority(["b", "a"]) is None  # 2 VMs on 2 versions: neither is "the usual"
+    assert majority(["a", "a", "b", "b", "c"]) is None
+    assert majority([None]) is None
+    assert majority(["a"]) == "a"
