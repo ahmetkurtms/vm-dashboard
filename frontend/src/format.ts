@@ -1,4 +1,4 @@
-import type { Status } from "./types";
+import type { ImageStatus, Status, VersionDrift } from "./types";
 
 export const STATUS_LABEL: Record<Status, string> = {
   healthy: "Healthy",
@@ -78,6 +78,34 @@ export function cores(milli: number | null | undefined): string {
 export function ver(v: string | null | undefined): string {
   if (!v) return "–";
   return /^\d/.test(v) ? `v${v}` : v;
+}
+
+/** sha256:d490cc9e711e2cfb... -> sha256:d490cc9e711e (the full digest goes in a tooltip). */
+export function shortDigest(d: string | null | undefined): string {
+  if (!d) return "–";
+  return d.startsWith("sha256:") ? d.slice(0, 19) : d.slice(0, 12);
+}
+
+export const IMAGE_LABEL: Record<ImageStatus, string> = {
+  pulled: "Pulled",
+  failed: "Pull failed",
+  mismatch: "Runs another tag",
+  pulling: "Pulling / starting",
+  unknown: "Not started",
+};
+
+export const IMAGE_TONE: Record<ImageStatus, Status> = {
+  pulled: "healthy",
+  failed: "unhealthy",
+  mismatch: "warning",
+  pulling: "pending",
+  unknown: "pending",
+};
+
+export function driftText(d: VersionDrift): string {
+  return d.kind === "build"
+    ? `${d.service}: same version ${ver(d.version)}, different image build ${shortDigest(d.digest)} (most VMs: ${shortDigest(d.usual_digest)})`
+    : `${d.service}: ${ver(d.version)} (most VMs: ${ver(d.usual)})`;
 }
 
 /** Natural sort so sim-vm-2 comes before sim-vm-10. */

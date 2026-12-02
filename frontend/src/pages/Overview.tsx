@@ -1,4 +1,4 @@
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronDown, ChevronUp, ChevronsUpDown, Cpu, GitCompareArrows, Layers, LayoutGrid, MemoryStick, Plus, Rows3, Search, X } from "lucide-react";
+import { ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronDown, ChevronUp, ChevronsUpDown, Cpu, GitCompareArrows, Layers, LayoutGrid, Lightbulb, MemoryStick, Plus, Rows3, Search, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { api, usePolling } from "../api";
 import { Donut, type Slice } from "../components/Donut";
@@ -6,7 +6,7 @@ import { ChangesList } from "../components/Lists";
 import { Meter, MiniMeter } from "../components/Meter";
 import { StatusBadge, StatusIcon } from "../components/StatusBadge";
 import { usePersistent } from "../hooks";
-import { mostCommon, STATUS_LABEL, timeAgo, ver } from "../format";
+import { driftText, mostCommon, STATUS_LABEL, timeAgo, ver } from "../format";
 import type { Overview as OverviewData, Status, VMSummary } from "../types";
 import { defaultDir, needsAttention, SORT_LABEL, sortVMs, type SortDir, type SortKey } from "../vmSort";
 
@@ -35,11 +35,37 @@ function matchesSearch(v: VMSummary, q: string): boolean {
 
 /* ---------------------------------------------------------------- issue chips */
 
+/** The top suggestion for a VM, as a chip; the VM page has the steps. */
+function AdviceChip({ vm }: { vm: VMSummary }) {
+  if (!vm.advice) return null;
+  const more = vm.advice_count > 1 ? ` (+${vm.advice_count - 1} more)` : "";
+  return (
+    <span className="chip plain" title={`Suggested: ${vm.advice}${more}. Open the VM for the steps.`}>
+      <Lightbulb size={13} aria-hidden /> {vm.advice_count}
+    </span>
+  );
+}
+
+/** One line under a VM card: what to do first. */
+function AdviceLine({ vm }: { vm: VMSummary }) {
+  if (!vm.advice) return null;
+  return (
+    <div className={`card-advice sev-${vm.advice_severity ?? "info"}`} title={vm.advice}>
+      <Lightbulb size={16} aria-hidden />
+      <span className="ellipsis">{vm.advice}</span>
+      {vm.advice_count > 1 && <span className="faint">+{vm.advice_count - 1}</span>}
+    </div>
+  );
+}
+
 function IssueChips({ vm, max = 4, compact = false }: { vm: VMSummary; max?: number; compact?: boolean }) {
   if (!vm.reachable || !vm.node) {
     return (
-      <span className={`text-${vm.status} clamp`} style={{ fontWeight: 600 }} title={vm.error ?? vm.reason ?? ""}>
-        {vm.reason}
+      <span className="issues">
+        <span className={`text-${vm.status} clamp`} style={{ fontWeight: 600 }} title={vm.error ?? vm.reason ?? ""}>
+          {vm.reason}
+        </span>
+        {!compact && <AdviceChip vm={vm} />}
       </span>
     );
   }
@@ -57,11 +83,18 @@ function IssueChips({ vm, max = 4, compact = false }: { vm: VMSummary; max?: num
       key: "vd",
       status: null,
       text: `≠ ${vm.version_drift.length} version${vm.version_drift.length > 1 ? "s" : ""}`,
-      title: vm.version_drift.map((d) => `${d.service}: ${ver(d.version)} (most VMs: ${ver(d.usual)})`).join("\n"),
+      title: vm.version_drift.map(driftText).join("\n"),
     });
   if (!chips.length) {
     // healthy, but maybe a note such as "Cordoned" or "High CPU (92%)"
-    if (vm.reason && vm.reason !== "All healthy") return <span className="issues"><span className="chip plain">{vm.reason}</span></span>;
+    if (vm.reason && vm.reason !== "All healthy")
+      return (
+        <span className="issues">
+          <span className="chip plain">{vm.reason}</span>
+          {!compact && <AdviceChip vm={vm} />}
+        </span>
+      );
+    if (!compact && vm.advice) return <span className="issues"><AdviceChip vm={vm} /></span>;
     return compact ? null : <span className="faint">—</span>;
   }
   const shown = chips.slice(0, max);
@@ -77,6 +110,7 @@ function IssueChips({ vm, max = 4, compact = false }: { vm: VMSummary; max?: num
           +{chips.length - max}
         </span>
       )}
+      {!compact && <AdviceChip vm={vm} />}
     </span>
   );
 }
@@ -202,6 +236,7 @@ function VMCard({ vm, fleetVersion }: { vm: VMSummary; fleetVersion: string | nu
             <div className="small faint">CPU / memory: metrics-server not installed</div>
           )}
           <IssueChips vm={vm} compact />
+          <AdviceLine vm={vm} />
         </>
       ) : (
         <>
@@ -214,6 +249,7 @@ function VMCard({ vm, fleetVersion }: { vm: VMSummary; fleetVersion: string | nu
               <div className="clamp">{vm.error}</div>
             </div>
           )}
+          <AdviceLine vm={vm} />
         </>
       )}
 

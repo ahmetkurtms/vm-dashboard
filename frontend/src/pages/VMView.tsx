@@ -1,15 +1,17 @@
-import { LayoutGrid, Rows3, Search, X } from "lucide-react";
+import { Container, LayoutGrid, Rows3, Search, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { api, usePolling } from "../api";
 import { Donut, type Slice } from "../components/Donut";
+import { ImagesTable } from "../components/ImagesTable";
 import { ChangesList, EventsList, HistoryStrip } from "../components/Lists";
 import { NodeCard } from "../components/NodeCard";
 import { PodDrawer } from "../components/PodDrawer";
+import { flatten, RecommendationsPanel } from "../components/Recommendations";
 import { ServiceBox } from "../components/ServiceBox";
 import { ServiceList } from "../components/ServiceList";
 import { StatusBadge } from "../components/StatusBadge";
 import { usePersistent } from "../hooks";
-import { SEVERITY, timeAgo, ver } from "../format";
+import { SEVERITY, shortDigest, timeAgo, ver } from "../format";
 import type { PodInfo, ServiceInfo, Status } from "../types";
 
 interface Props {
@@ -31,7 +33,8 @@ export function VMView({ clusterId, node, intervalMinutes, refreshKey }: Props) 
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<SortMode>("problems");
   const [podStatus, setPodStatus] = useState<Status | null>(null);
-  const [view, setView] = usePersistent<"list" | "cards">("serviceView", "list");
+  const [storedView, setView] = usePersistent<"list" | "cards" | "images">("serviceView", "list");
+  const view = storedView === "cards" || storedView === "images" ? storedView : "list";
   const [selected, setSelected] = useState<PodInfo | null>(null);
 
   // ignore the previous VM's data while switching
@@ -47,8 +50,11 @@ export function VMView({ clusterId, node, intervalMinutes, refreshKey }: Props) 
   const services = useMemo(() => {
     if (!vm) return [];
     const q = search.trim().toLowerCase();
+    const differs = (s: ServiceInfo) =>
+      (vm.fleet_versions[s.id] && vm.fleet_versions[s.id] !== s.version) ||
+      (vm.fleet_digests[s.id] && s.image_digest && vm.fleet_digests[s.id] !== s.image_digest);
     const rank = (s: ServiceInfo) =>
-      Math.max(SEVERITY[s.status], s.evicted_count ? 1 : 0, vm.fleet_versions[s.id] && vm.fleet_versions[s.id] !== s.version ? 1 : 0);
+      Math.max(SEVERITY[s.status], s.evicted_count ? 1 : 0, differs(s) ? 1 : 0, s.pods_pull_failed ? 2 : 0);
     return vm.services
       .filter((s) => !namespace || s.namespace === namespace)
       .filter((s) => !onlyProblems || rank(s) > 0 || s.pods.some((p) => p.status !== "healthy"))
@@ -58,6 +64,8 @@ export function VMView({ clusterId, node, intervalMinutes, refreshKey }: Props) 
           !q ||
           s.name.toLowerCase().includes(q) ||
           (s.version ?? "").toLowerCase().includes(q) ||
+          s.images.some((i) => i.toLowerCase().includes(q)) ||
+          s.image_digests.some((d) => d.includes(q)) ||
           s.pods.some((p) => p.name.toLowerCase().includes(q)),
       )
       .sort((a, b) =>
@@ -70,6 +78,9 @@ export function VMView({ clusterId, node, intervalMinutes, refreshKey }: Props) 
   if (detail.error) return <div className="error-box">Could not load VM: {detail.error}</div>;
   if (!vm) return <p className="muted pad">Loading…</p>;
 
+  const allRecs = flatten(vm.recommendations);
+  const adviceFor = (s: ServiceInfo) => allRecs.find((r) => r.services.includes(s.id));
+  const selectedRecs = selected ? allRecs.filter((r) => r.pods.includes(`${selected.namespace}/${selected.name}`)) : [];
   const selectedService = selected
     ? vm.services.find((s) => s.pods.some((p) => p.name === selected.name && p.namespace === selected.namespace))
     : undefined;
@@ -116,6 +127,8 @@ export function VMView({ clusterId, node, intervalMinutes, refreshKey }: Props) 
         </div>
       )}
 
+      <RecommendationsPanel recommendations={vm.recommendations} error={vm.recommendations_error} />
+
       <HistoryStrip points={history.data ?? []} />
 
       {vm.node_info && (
@@ -145,15 +158,22 @@ export function VMView({ clusterId, node, intervalMinutes, refreshKey }: Props) 
               <div className="version-notes small">
                 <strong>Different from most VMs:</strong>
                 <ul className="drift-list">
-                  {vm.version_drift.map((d) => (
-                    <li key={d.service}>
-                      {d.service}: <strong>{ver(d.version)}</strong> <span className="muted">(most run {ver(d.usual)})</span>
-                    </li>
-                  ))}
+                  {vm.version_drift.map((d) =>
+                    d.kind === "build" ? (
+                      <li key={d.service} title={`This VM: ${d.digest}\nMost VMs: ${d.usual_digest}`}>
+                        {d.service}: <strong>{ver(d.version)}</strong>, but a different image build {shortDigest(d.digest)}{" "}
+                        <span className="muted">(most have {shortDigest(d.usual_digest)})</span>
+                      </li>
+                    ) : (
+                      <li key={d.service}>
+                        {d.service}: <strong>{ver(d.version)}</strong> <span className="muted">(most run {ver(d.usual)})</span>
+                      </li>
+                    ),
+                  )}
                 </ul>
               </div>
             ) : (
-              <div className="small faint">All services run the same versions as the other VMs.</div>
+              <div className="small faint">All services run the same versions and image builds as the other VMs.</div>
             )}
           </article>
         </section>
@@ -179,7 +199,7 @@ export function VMView({ clusterId, node, intervalMinutes, refreshKey }: Props) 
             <div className="toolbar">
               <label className="search">
                 <Search size={14} aria-hidden />
-                <input className="input" type="search" placeholder="Service, version or pod…" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Filter services" />
+                <input className="input" type="search" placeholder="Service, version, image or pod…" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Filter services" />
               </label>
               <select className="select" value={namespace} onChange={(e) => setNamespace(e.target.value)} aria-label="Namespace">
                 <option value="">All namespaces</option>
@@ -198,24 +218,47 @@ export function VMView({ clusterId, node, intervalMinutes, refreshKey }: Props) 
                 <button type="button" aria-pressed={view === "cards"} onClick={() => setView("cards")} title="Cards">
                   <LayoutGrid size={15} aria-hidden /> Cards
                 </button>
+                <button type="button" aria-pressed={view === "images"} onClick={() => setView("images")} title="Images: what each service runs and pulled">
+                  <Container size={15} aria-hidden /> Images
+                </button>
               </div>
             </div>
           </div>
           {services.length > 0 && view === "list" && (
-            <ServiceList services={services} fleetVersions={vm.fleet_versions} onPodClick={setSelected} onlyProblems={onlyProblems} />
+            <ServiceList
+              services={services}
+              fleetVersions={vm.fleet_versions}
+              fleetDigests={vm.fleet_digests}
+              adviceFor={adviceFor}
+              onPodClick={setSelected}
+              onlyProblems={onlyProblems}
+            />
           )}
-          {services.length > 0 && view !== "list" && (
+          {services.length > 0 && view === "cards" && (
             <section className="grid services-grid">
               {services.map((s) => (
-                <ServiceBox key={s.id} service={s} usualVersion={vm.fleet_versions[s.id]} onPodClick={setSelected} onlyProblems={onlyProblems} />
+                <ServiceBox
+                  key={s.id}
+                  service={s}
+                  usualVersion={vm.fleet_versions[s.id]}
+                  usualDigest={vm.fleet_digests[s.id]}
+                  advice={adviceFor(s)}
+                  onPodClick={setSelected}
+                  onlyProblems={onlyProblems}
+                />
               ))}
             </section>
+          )}
+          {services.length > 0 && view === "images" && (
+            <ImagesTable services={services} fleetVersions={vm.fleet_versions} fleetDigests={vm.fleet_digests} onPodClick={setSelected} />
           )}
           {services.length === 0 && (
             <div className="panel empty-inline">{onlyProblems ? "No problems in any service." : "No services match."}</div>
           )}
           <div className="small faint">
-            {view === "list" ? "Click a service to see its pods, or a pod square for its details." : "Click a pod for its details."} A dashed outline marks an evicted pod; an amber version differs from most VMs.
+            {view === "images"
+              ? "The image each service should run, the digest this VM pulled, and whether other VMs on the same version pulled the same build. Click a row to open one of its pods."
+              : `${view === "list" ? "Click a service to see its pods, or a pod square for its details." : "Click a pod for its details."} A dashed outline marks an evicted pod; an amber version differs from most VMs.`}
           </div>
         </section>
       )}
@@ -239,7 +282,9 @@ export function VMView({ clusterId, node, intervalMinutes, refreshKey }: Props) 
         </div>
       </section>
 
-      {selected && <PodDrawer pod={selected} service={selectedService} onClose={() => setSelected(null)} />}
+      {selected && (
+        <PodDrawer pod={selected} service={selectedService} recommendations={selectedRecs} onClose={() => setSelected(null)} />
+      )}
     </>
   );
 }

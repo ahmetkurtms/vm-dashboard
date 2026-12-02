@@ -19,7 +19,8 @@ from .kubeconfigs import MAX_BYTES, KubeconfigCheck, inspect_kubeconfig, save_ku
 from .models import ClusterSnapshot
 from .scheduler import Monitor
 from .store import Store
-from .vms import NO_NODE, VMDetail, add_drift, fleet_versions, vms_of
+from .recommendations import Catalog, VMContext, count_all, recommend
+from .vms import NO_NODE, VMDetail, add_drift, fleet_digests, fleet_versions, vms_of
 
 log = logging.getLogger(__name__)
 
@@ -51,7 +52,8 @@ EDITABLE = list(SettingsIn.model_fields)
 
 
 # Fields of a VM detail that the overview does not need.
-DETAIL_ONLY = {"services", "events", "node_info", "fleet_versions", "partial_errors", "duration_ms", "shared_cluster"}
+DETAIL_ONLY = {"services", "events", "node_info", "fleet_versions", "fleet_digests", "recommendations",
+               "recommendations_error", "partial_errors", "duration_ms", "shared_cluster"}
 
 
 def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True, demo: bool = False,
@@ -112,14 +114,33 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
         snap.name = ref.name  # display names may have changed since the snapshot was stored
         return snap
 
+    catalog = Catalog(settings.recommendations_file)
+
+    def add_recommendations(vm: VMDetail) -> None:
+        rules, vm.recommendations_error = catalog.get()
+        ref = monitor.get_ref(vm.cluster_id)
+        ctx = VMContext(
+            name=vm.name, status=vm.status, reason=vm.reason, error=vm.error, reachable=vm.reachable,
+            context=ref.context if ref else vm.cluster_id, kubeconfig=ref.kubeconfig if ref else None,
+            server=ref.server if ref else None, node=vm.node_info, services=vm.services,
+            fleet_versions=vm.fleet_versions, fleet_digests=vm.fleet_digests, events=vm.events,
+        )
+        vm.recommendations = recommend(ctx, rules, settings.usage_warning_percent)
+        vm.advice_count = count_all(vm.recommendations)
+        if vm.recommendations:
+            vm.advice, vm.advice_severity = vm.recommendations[0].title, vm.recommendations[0].severity
+
     def all_vms() -> list[VMDetail]:
         details: list[VMDetail] = []
         for ref in monitor.clusters:
             details.extend(vms_of(latest(ref), detail=True))  # type: ignore[arg-type]
         fleet = fleet_versions(details)
+        digests = fleet_digests(details, fleet)
         for vm in details:
-            add_drift(vm, vm.services, fleet)
+            add_drift(vm, vm.services, fleet, digests)
             vm.fleet_versions = {s.id: fleet[s.id] for s in vm.services if s.id in fleet}
+            vm.fleet_digests = {s.id: digests[s.id] for s in vm.services if s.id in digests}
+            add_recommendations(vm)
         return details
 
     @app.get("/api/health")
@@ -131,6 +152,7 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
         return {
             "demo": demo,
             "interval_minutes": settings.interval_minutes,
+            "recommendations_error": catalog.get()[1],
             "last_run_at": monitor.last_run_at,
             "next_run_at": monitor.next_run_at,
             "running": monitor.running,

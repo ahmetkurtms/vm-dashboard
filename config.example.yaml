@@ -40,3 +40,6 @@ pending_grace_minutes: 5
 
 # A node is flagged when its CPU or memory usage is above this percentage.
 usage_warning_percent: 90
+
+# The advice shown under "Recommended actions". Edit that file to add your own fixes (no restart needed).
+recommendations_file: recommendations.yaml

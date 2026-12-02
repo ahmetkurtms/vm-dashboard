@@ -18,7 +18,13 @@ Kubernetes desktop client. It reads ordinary kubeconfig files and runs a read-on
     (for example a rollout that is stuck).
   - **Warning events** from the last check window, and **recent changes** (for example "pod X
     evicted at 14:15").
-  - Click a pod for details: its version, image, reason, message, containers and restarts.
+  - Each service shows whether the VM **pulled the image** and the digest it pulled. The **Images** view
+    (next to List and Cards) lists every service's image, pulled digest, pull status, and whether other VMs
+    pulled the same build.
+  - Click a pod for details: its version, image, pulled digest, pull status and policy, reason, message,
+    containers and restarts.
+- **Recommended actions:** for an unhealthy VM, the app suggests what to do, with commands ready to paste
+  (see [Recommendations](#recommendations)).
 - **Settings page** (⚙ top right): theme, plus the `config.yaml` options as simple choices: check interval,
   history length, warning thresholds, timeouts, namespaces to hide and VM display names. Changes apply right
   away (no restart) and are written into `config.yaml`, keeping its comments. Kubeconfig paths and
@@ -134,11 +140,53 @@ check. You still need to restart the app after changing `config.yaml`.
 | **Cluster** | Worst VM or service; **Unreachable** if the API or auth fails | | |
 
 - **CronJobs and Jobs** are judged by their newest pod, so an old failed run doesn't stay red forever.
-- **Versions** come from the `app.kubernetes.io/version` (or `version`) label if there is one, otherwise
-  from the main container's image tag (`registry/app:2.4.1` gives 2.4.1). A service's "usual" version is the
-  one most VMs run.
+- **Versions** come from the main container's image tag, as OpenLens shows it
+  (`registry/app:1.2.0.3675723` gives 1.2.0.3675723). Only when the image has no usable tag (none, `latest`,
+  or a digest) does the `app.kubernetes.io/version` (or `version`) label decide. A service's "usual" version
+  is the one most VMs run.
+- **Image pulls:** for every container the app reads the image the pod asks for, the image the VM reports
+  it runs, and the **digest** the VM pulled (`imageID`, the `sha256:…` OpenLens shows when you hover the
+  image). Each pod is then one of:
+  - **Pulled:** a digest is present.
+  - **Pull failed:** ImagePullBackOff, ErrImagePull or similar. The pod is unhealthy.
+  - **Runs another tag:** the VM runs a different tag than the spec asks for. The pod gets a warning
+    (`ImageMismatch`).
+  - **Pulling:** the pod is still starting.
+
+  Two checks compare builds:
+  - **Within a service:** if pods on the same version run different digests (a re-pushed tag), the service
+    gets a warning.
+  - **Across VMs:** if a VM runs the usual version but pulled a different digest than most VMs, it is flagged
+    as "different build". As with versions, a tie (no clear majority) flags nothing. The VM's status stays
+    the same.
+
+  The VM page's **Images** view lists all of this in one table.
 - **CPU/memory usage** needs metrics-server in the cluster. Without it the VM cards say "metrics
   unavailable" and everything else still works.
+
+## Recommendations
+
+Each problem the app finds gets a suggestion: why it happens and what to do, with commands ready to paste.
+On the VM page they are under **Recommended actions**, collapsed until you click them. A pod's drawer shows the
+advice for that pod, and a service with advice has a **What to do** link (in the List and Cards views) that
+opens it. On the main page, a 💡 chip in a VM's Issues shows how many suggestions it has.
+
+**Root causes come first.** For example, DiskPressure evicts pods and blocks new ones from being scheduled,
+so it is shown once, with the evicted and unschedulable pods listed under it.
+
+**Commands fit your setup:**
+- The VM's names are already filled in: `kubectl --kubeconfig "<file>" --context "<context>"`.
+- Commands that need the VM itself use `talosctl` on Talos and `ssh` on other OSes.
+- Commands that change the cluster are marked **⚠ changes the cluster**.
+
+The dashboard itself never changes anything.
+
+**The advice is editable** in [`recommendations.yaml`](recommendations.yaml), which is documented at its top.
+Add rules for your own services, change the steps, or link your runbooks. Changes apply on the next refresh. If
+an edit breaks the file, the page shows the error and keeps using the last good version.
+
+Steps can also carry an `action` (id, runner, parameters). This is reserved for buttons that run a fix, such
+as deleting evicted pods or starting an Azure DevOps maintenance pipeline. The app does not run actions yet.
 
 ## Permissions
 

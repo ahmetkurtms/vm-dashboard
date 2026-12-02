@@ -35,6 +35,8 @@ class Settings(BaseModel):
     # Where kubeconfigs added from the UI are saved. Always scanned, even if not listed in `kubeconfigs`.
     kubeconfig_dir: str = str(KUBECONFIG_DIR)
     max_parallel_clusters: int = 8
+    # Advice shown for each kind of problem. The team edits this file; changes apply without a restart.
+    recommendations_file: str = str(REPO_ROOT / "recommendations.yaml")
 
 
 def default_kubeconfig_sources() -> list[str]:
@@ -74,6 +76,8 @@ def load_settings(path: str | os.PathLike | None = None) -> Settings:
         settings.kubeconfigs = default_kubeconfig_sources()
     settings.kubeconfigs = [os.path.expandvars(os.path.expanduser(p)) for p in settings.kubeconfigs]
     settings.kubeconfig_dir = os.path.expandvars(os.path.expanduser(settings.kubeconfig_dir))
+    rec = Path(os.path.expandvars(os.path.expanduser(settings.recommendations_file)))
+    settings.recommendations_file = str(rec if rec.is_absolute() else REPO_ROOT / rec)
     apply_extra_path(settings)
     return settings
 

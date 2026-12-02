@@ -9,12 +9,13 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
 from .health import classify_service, worst
 from .models import ClusterSnapshot, Counts, NodeInfo, ServiceInfo, Status, WarningEvent
+from .recommendations import Recommendation
 from .versions import majority, most_common
 
 NO_NODE = "_"  # URL placeholder for a cluster whose nodes are unknown (unreachable / not checked yet)
@@ -24,6 +25,9 @@ class VersionDrift(BaseModel):
     service: str  # namespace/name
     version: Optional[str]
     usual: str  # the version most VMs run
+    kind: Literal["version", "build"] = "version"  # build: same version, but another image digest
+    digest: Optional[str] = None
+    usual_digest: Optional[str] = None
 
 
 class VMSummary(BaseModel):
@@ -48,6 +52,9 @@ class VMSummary(BaseModel):
     counts: Counts = Field(default_factory=Counts)
     main_version: Optional[str] = None
     version_drift: list[VersionDrift] = Field(default_factory=list)
+    advice: Optional[str] = None  # title of the most important recommendation
+    advice_severity: Optional[str] = None
+    advice_count: int = 0
 
 
 class VMDetail(VMSummary):
@@ -57,7 +64,10 @@ class VMDetail(VMSummary):
     partial_errors: list[str] = Field(default_factory=list)
     duration_ms: Optional[int] = None
     fleet_versions: dict[str, str] = Field(default_factory=dict)  # service id -> version most VMs run
+    fleet_digests: dict[str, str] = Field(default_factory=dict)  # service id -> digest most VMs on that version run
     shared_cluster: bool = False  # True when other VMs are in the same cluster
+    recommendations: list[Recommendation] = Field(default_factory=list)
+    recommendations_error: Optional[str] = None
 
 
 def _services_on(snap: ClusterSnapshot, node: str) -> list[ServiceInfo]:
@@ -193,9 +203,27 @@ def fleet_versions(details: list[VMDetail]) -> dict[str, str]:
     return out
 
 
-def add_drift(vm: VMSummary, services: list[ServiceInfo], fleet: dict[str, str]) -> None:
-    vm.version_drift = [
-        VersionDrift(service=f"{s.namespace}/{s.name}", version=s.version, usual=fleet[s.id])
-        for s in services
-        if s.id in fleet and s.version != fleet[s.id]
-    ]
+def fleet_digests(details: list[VMDetail], fleet: dict[str, str]) -> dict[str, str]:
+    """For each service, the image digest most VMs on the usual version pulled. A VM on that version with
+    another digest runs a different build under the same tag (re-pushed tag, or another registry)."""
+    seen: dict[str, list[Optional[str]]] = defaultdict(list)
+    for vm in details:
+        for s in vm.services:
+            if s.id in fleet and s.version == fleet[s.id] and s.image_digest:
+                seen[s.id].append(s.image_digest)
+    return {sid: d for sid, digests in seen.items() if len(digests) >= 2 and (d := majority(digests))}
+
+
+def add_drift(vm: VMSummary, services: list[ServiceInfo], fleet: dict[str, str],
+              digests: Optional[dict[str, str]] = None) -> None:
+    digests = digests or {}
+    drift = []
+    for s in services:
+        if s.id not in fleet:
+            continue
+        if s.version != fleet[s.id]:
+            drift.append(VersionDrift(service=f"{s.namespace}/{s.name}", version=s.version, usual=fleet[s.id]))
+        elif s.id in digests and s.image_digest and s.image_digest != digests[s.id]:
+            drift.append(VersionDrift(service=f"{s.namespace}/{s.name}", version=s.version, usual=fleet[s.id],
+                                      kind="build", digest=s.image_digest, usual_digest=digests[s.id]))
+    vm.version_drift = drift

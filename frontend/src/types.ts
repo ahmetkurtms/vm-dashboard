@@ -1,6 +1,8 @@
 // Mirrors backend/app/models.py
 
 export type Status = "healthy" | "warning" | "unhealthy" | "evicted" | "unreachable" | "pending";
+/** Did the VM pull the image the pod asks for? mismatch = it runs another tag than the spec asks for. */
+export type ImageStatus = "pulled" | "failed" | "mismatch" | "pulling" | "unknown";
 
 export interface ContainerInfo {
   name: string;
@@ -11,6 +13,11 @@ export interface ContainerInfo {
   reason: string | null;
   message: string | null;
   last_termination_reason: string | null;
+  image: string | null;
+  running_image: string | null;
+  image_digest: string | null;
+  pull_policy: string | null;
+  image_status: ImageStatus;
 }
 
 export interface PodInfo {
@@ -30,6 +37,8 @@ export interface PodInfo {
   memory_bytes: number | null;
   version: string | null;
   images: string[];
+  image_digest: string | null;
+  image_status: ImageStatus;
 }
 
 export interface ServiceInfo {
@@ -45,6 +54,11 @@ export interface ServiceInfo {
   version: string | null;
   images: string[];
   pod_versions: string[];
+  image_digest: string | null;
+  image_digests: string[];
+  mixed_builds: boolean;
+  pods_pulled: number;
+  pods_pull_failed: number;
   pods: PodInfo[];
 }
 
@@ -124,6 +138,9 @@ export interface VersionDrift {
   service: string;
   version: string | null;
   usual: string;
+  kind: "version" | "build"; // build: same version as most VMs, but another image digest
+  digest: string | null;
+  usual_digest: string | null;
 }
 
 /** One VM (Kubernetes node). For an unreachable cluster, node is null. */
@@ -149,6 +166,34 @@ export interface VMSummary {
   counts: Counts;
   main_version: string | null;
   version_drift: VersionDrift[];
+  advice: string | null; // title of the most important recommendation
+  advice_severity: Severity | null;
+  advice_count: number;
+}
+
+export type Severity = "critical" | "warning" | "info";
+
+export interface RecommendationStep {
+  text: string;
+  command: string | null;
+  destructive: boolean;
+  /** Reserved for automation buttons (kubectl, Azure DevOps...). Not run yet. */
+  action: Record<string, unknown> | null;
+}
+
+/** What to do about a problem. From recommendations.yaml, filled in for this VM. */
+export interface Recommendation {
+  key: string;
+  rule: string;
+  severity: Severity;
+  level: "vm" | "node" | "service" | "pod";
+  title: string;
+  why: string[];
+  steps: RecommendationStep[];
+  services: string[]; // service ids
+  pods: string[]; // namespace/name
+  docs: string | null;
+  explained: Recommendation[]; // consequences of this root cause
 }
 
 export interface VMDetail extends VMSummary {
@@ -158,7 +203,10 @@ export interface VMDetail extends VMSummary {
   partial_errors: string[];
   duration_ms: number | null;
   fleet_versions: Record<string, string>; // service id -> version most VMs run
+  fleet_digests: Record<string, string>; // service id -> image digest most VMs on that version run
   shared_cluster: boolean;
+  recommendations: Recommendation[];
+  recommendations_error: string | null;
 }
 
 export interface Overview {
@@ -168,6 +216,7 @@ export interface Overview {
   next_run_at: string | null;
   running: boolean;
   kubeconfig_sources: string[];
+  recommendations_error: string | null;
   vms: VMSummary[];
 }
 

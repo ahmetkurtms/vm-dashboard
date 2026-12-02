@@ -9,6 +9,8 @@ from pydantic import BaseModel, Field
 # One status vocabulary for everything, so the UI can colour it the same way.
 #   healthy | warning | unhealthy | evicted (pods only) | unreachable (clusters only) | pending (not checked yet)
 Status = Literal["healthy", "warning", "unhealthy", "evicted", "unreachable", "pending"]
+# Did the VM pull the image the pod asks for? mismatch = it runs another tag than the spec asks for.
+ImageStatus = Literal["pulled", "failed", "mismatch", "pulling", "unknown"]
 
 
 class ContainerInfo(BaseModel):
@@ -20,6 +22,14 @@ class ContainerInfo(BaseModel):
     reason: Optional[str] = None
     message: Optional[str] = None
     last_termination_reason: Optional[str] = None
+    image: Optional[str] = None  # what the pod spec asks for
+    running_image: Optional[str] = None  # what the VM reports it runs
+    image_digest: Optional[str] = None  # sha256 of the image the VM pulled
+    pull_policy: Optional[str] = None
+    image_status: ImageStatus = "unknown"
+    memory_request: Optional[str] = None  # as written in the pod spec, e.g. 512Mi
+    memory_limit: Optional[str] = None
+    ephemeral_storage_limit: Optional[str] = None
 
 
 class PodInfo(BaseModel):
@@ -39,6 +49,8 @@ class PodInfo(BaseModel):
     memory_bytes: Optional[float] = None
     version: Optional[str] = None
     images: list[str] = Field(default_factory=list)
+    image_digest: Optional[str] = None  # digest of the main container's image
+    image_status: ImageStatus = "unknown"  # worst over the main containers
 
 
 class ServiceInfo(BaseModel):
@@ -54,6 +66,11 @@ class ServiceInfo(BaseModel):
     version: Optional[str] = None  # version label, else main image tag
     images: list[str] = Field(default_factory=list)
     pod_versions: list[str] = Field(default_factory=list)  # distinct versions of its non-evicted pods
+    image_digest: Optional[str] = None  # digest most of its pods run
+    image_digests: list[str] = Field(default_factory=list)  # distinct digests of its non-evicted pods
+    mixed_builds: bool = False  # pods on the same version run different digests (tag re-pushed?)
+    pods_pulled: int = 0
+    pods_pull_failed: int = 0
     pods: list[PodInfo] = Field(default_factory=list)
 
 
@@ -75,6 +92,8 @@ class NodeInfo(BaseModel):
     os_image: Optional[str] = None
     created_at: Optional[str] = None
     unschedulable: bool = False
+    taints: list[str] = Field(default_factory=list)  # key:Effect
+    disk_capacity_bytes: Optional[float] = None  # ephemeral-storage capacity (the kubelet's disk)
     conditions: list[NodeCondition] = Field(default_factory=list)
     cpu_capacity_millicores: Optional[float] = None
     memory_capacity_bytes: Optional[float] = None

@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Iterable, Optional
 
 from .models import ContainerInfo, NodeCondition, NodeInfo, PodInfo, ServiceInfo
-from .versions import pod_version
+from .versions import IMAGE_SEVERITY, SIDECARS, image_digest, image_status, most_common, pod_version
 
 SEVERITY = {"healthy": 0, "pending": 0, "evicted": 1, "warning": 1, "unhealthy": 2, "unreachable": 3}
 
@@ -86,6 +86,8 @@ def utcnow() -> datetime:
 
 def _containers(pod: dict) -> list[ContainerInfo]:
     st = pod.get("status") or {}
+    spec = pod.get("spec") or {}
+    specs = {c.get("name"): c for key in ("initContainers", "containers") for c in spec.get(key) or []}
     out: list[ContainerInfo] = []
     for init, key in ((True, "initContainerStatuses"), (False, "containerStatuses")):
         for cs in st.get(key) or []:
@@ -93,6 +95,8 @@ def _containers(pod: dict) -> list[ContainerInfo]:
             name, detail = next(iter(state.items()), ("unknown", {}))
             detail = detail or {}
             last_term = ((cs.get("lastState") or {}).get("terminated") or {}).get("reason")
+            cspec = specs.get(cs.get("name")) or {}
+            want = cspec.get("image") or cs.get("image")
             out.append(
                 ContainerInfo(
                     name=cs.get("name", "?"),
@@ -103,6 +107,14 @@ def _containers(pod: dict) -> list[ContainerInfo]:
                     reason=detail.get("reason"),
                     message=detail.get("message"),
                     last_termination_reason=last_term,
+                    image=want,
+                    running_image=cs.get("image"),
+                    image_digest=image_digest(cs.get("imageID")),
+                    pull_policy=cspec.get("imagePullPolicy"),
+                    memory_request=((cspec.get("resources") or {}).get("requests") or {}).get("memory"),
+                    memory_limit=((cspec.get("resources") or {}).get("limits") or {}).get("memory"),
+                    ephemeral_storage_limit=((cspec.get("resources") or {}).get("limits") or {}).get("ephemeral-storage"),
+                    image_status=image_status(want, cs.get("image"), cs.get("imageID"), name, detail.get("reason")),
                 )
             )
     return out
@@ -147,6 +159,9 @@ def classify_pod(
                 set_("unhealthy", c.reason, c.message)
             elif c.state == "terminated" and c.reason in BAD_TERMINATED_REASONS and not c.init:
                 set_("unhealthy", c.reason, c.message)
+            elif c.image_status == "mismatch" and not c.init:
+                set_("warning", "ImageMismatch",
+                     f"Container {c.name} runs {c.running_image} but its spec asks for {c.image}")
         if status == "healthy":
             age_min = None
             ct = parse_time(created)
@@ -160,6 +175,7 @@ def classify_pod(
                     set_("warning", why or "Pending", _pending_message(st))
                 else:
                     reason = f"Starting ({why})" if why else "Starting"
+                    message = _pending_message(st)
             elif phase == "Running" and total and ready_count < total:
                 set_("warning", "NotReady", f"{ready_count}/{total} containers ready")
         if status == "healthy" and prev_restarts is not None and restarts > prev_restarts:
@@ -173,6 +189,7 @@ def classify_pod(
     if status == "healthy" and reason is None:
         reason = phase or "Running"
     version, images = pod_version(pod)
+    app = [c for c in main if c.name not in SIDECARS] or main
 
     return PodInfo(
         name=meta.get("name", "?"),
@@ -189,6 +206,8 @@ def classify_pod(
         containers=containers,
         version=version,
         images=images,
+        image_digest=next((c.image_digest for c in app if c.image_digest), None),
+        image_status=max((c.image_status for c in app), key=IMAGE_SEVERITY.__getitem__, default="unknown"),
     )
 
 
@@ -216,6 +235,7 @@ def classify_service(svc: ServiceInfo) -> ServiceInfo:
     evicted = [p for p in svc.pods if p.status == "evicted"]
     active = [p for p in svc.pods if p.status != "evicted"]
     svc.evicted_count = len(evicted)
+    _image_summary(svc, active)
 
     if svc.kind in ("CronJob", "Job"):
         # Old failed runs should not keep a CronJob red forever: judge it by its newest pod.
@@ -239,9 +259,25 @@ def classify_service(svc: ServiceInfo) -> ServiceInfo:
         elif svc.desired == 0 and not active:
             reason = reason or "Scaled to 0"
 
+    if svc.mixed_builds and SEVERITY[status] < SEVERITY["warning"]:
+        status, reason = "warning", "Same version, different image builds"
+
     svc.status = status
     svc.reason = reason
     return svc
+
+
+def _image_summary(svc: ServiceInfo, active: list[PodInfo]) -> None:
+    """Which image builds the pods run, and whether the VM pulled them."""
+    svc.pods_pulled = sum(p.image_status == "pulled" for p in active)
+    svc.pods_pull_failed = sum(p.image_status == "failed" for p in active)
+    svc.image_digests = sorted({p.image_digest for p in active if p.image_digest})
+    svc.image_digest = most_common(p.image_digest for p in active)
+    by_version: dict[Optional[str], set[str]] = {}
+    for p in active:
+        if p.image_digest:
+            by_version.setdefault(p.version, set()).add(p.image_digest)
+    svc.mixed_builds = any(len(d) > 1 for d in by_version.values())
 
 
 # ---------------------------------------------------------------- nodes
@@ -308,6 +344,8 @@ def classify_node(
         os_image=info.get("osImage"),
         created_at=meta.get("creationTimestamp"),
         unschedulable=bool(spec.get("unschedulable")),
+        taints=[f"{t.get('key')}:{t.get('effect')}" for t in spec.get("taints") or [] if t.get("key")],
+        disk_capacity_bytes=parse_quantity((st.get("capacity") or {}).get("ephemeral-storage")),
         conditions=conditions,
         cpu_capacity_millicores=cpu_cap,
         memory_capacity_bytes=mem_cap,

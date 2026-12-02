@@ -1,4 +1,9 @@
-from app.versions import image_tag, majority, most_common, pod_version, workload_version
+from app.health import classify_pod, classify_service
+from app.models import ServiceInfo
+from app.versions import explicit_tag, image_digest, image_tag, majority, most_common, pod_version, workload_version
+
+IMG = "registry.eu1-dev.example.com/dev/acu/automation-system-management:1.2.0.3675723"
+DIGEST = "sha256:d490cc9e711e2cfbf2c5db7e54aaf19d6433c3e16830d1bbbe4aa8b8567d52f4"
 
 
 def test_image_tag():
@@ -8,23 +13,35 @@ def test_image_tag():
     assert image_tag("postgres:15.6@sha256:abcdef0123456789") == "15.6"
     assert image_tag("app@sha256:abcdef0123456789ff") == "abcdef012345"
     assert image_tag(None) is None
+    assert image_tag(IMG) == "1.2.0.3675723"
+    assert explicit_tag("registry.local:5000/sim/physics") is None
 
 
-def test_version_label_wins_over_image_and_sidecars_are_skipped():
+def test_image_digest():
+    assert image_digest(f"{IMG.rsplit(':', 1)[0]}@{DIGEST}") == DIGEST
+    assert image_digest(f"docker-pullable://r/app@{DIGEST}") == DIGEST
+    assert image_digest(DIGEST) == DIGEST
+    assert image_digest("") is None and image_digest(None) is None
+
+
+def test_image_tag_is_the_version_and_sidecars_are_skipped():
     pod = {
         "metadata": {"labels": {"app.kubernetes.io/version": "3.0.0"}},
         "spec": {"containers": [{"name": "istio-proxy", "image": "istio/proxyv2:1.20"},
                                 {"name": "app", "image": "r/app:2.9"}]},
     }
-    assert pod_version(pod) == ("3.0.0", ["r/app:2.9"])
-    del pod["metadata"]["labels"]
     assert pod_version(pod) == ("2.9", ["r/app:2.9"])
+    # no usable tag: the version label decides
+    pod["spec"]["containers"][1]["image"] = "r/app:latest"
+    assert pod_version(pod) == ("3.0.0", ["r/app:latest"])
+    del pod["metadata"]["labels"]
+    assert pod_version(pod) == ("latest", ["r/app:latest"])
 
 
 def test_workload_version_from_template_and_cronjob():
     dep = {"metadata": {}, "spec": {"template": {"metadata": {"labels": {"version": "1.2"}},
                                                  "spec": {"containers": [{"name": "a", "image": "r/a:9"}]}}}}
-    assert workload_version(dep) == ("1.2", ["r/a:9"])
+    assert workload_version(dep) == ("9", ["r/a:9"])
     cron = {"metadata": {}, "spec": {"jobTemplate": {"spec": {"template": {"spec": {"containers": [{"name": "r", "image": "r/rep:4.1"}]}}}}}}
     assert workload_version(cron) == ("4.1", ["r/rep:4.1"])
 
@@ -33,6 +50,48 @@ def test_most_common():
     assert most_common(["2.4.1", "2.4.1", "2.3.8", None]) == "2.4.1"
     assert most_common([None]) is None
     assert most_common(["b", "a"]) == "a"  # ties are stable
+
+
+def _pod(name="p", image=IMG, running_image=None, image_id=f"r@{DIGEST}", state=None):
+    cs = {"name": "app", "image": running_image or image, "ready": True, "restartCount": 0,
+          "state": state or {"running": {}}}
+    if image_id:
+        cs["imageID"] = image_id
+    return {
+        "metadata": {"name": name, "namespace": "ns"},
+        "spec": {"containers": [{"name": "app", "image": image, "imagePullPolicy": "Always"}]},
+        "status": {"phase": "Running" if not state else "Pending", "containerStatuses": [cs]},
+    }
+
+
+def test_pulled_image_is_recorded():
+    p = classify_pod(_pod())
+    assert p.status == "healthy" and p.version == "1.2.0.3675723"
+    assert (p.image_status, p.image_digest) == ("pulled", DIGEST)
+    c = p.containers[0]
+    assert (c.image, c.running_image, c.pull_policy, c.image_digest) == (IMG, IMG, "Always", DIGEST)
+
+
+def test_pull_failure():
+    p = classify_pod(_pod(image_id=None, state={"waiting": {"reason": "ImagePullBackOff", "message": "manifest unknown"}}))
+    assert p.status == "unhealthy" and p.reason == "ImagePullBackOff"
+    assert p.image_status == "failed" and p.image_digest is None
+
+
+def test_running_another_tag_than_the_spec_asks_for():
+    p = classify_pod(_pod(running_image=IMG.replace("1.2.0.3675723", "1.1.9.3600000")))
+    assert p.status == "warning" and p.reason == "ImageMismatch" and p.image_status == "mismatch"
+    # containerd sometimes reports only the image id: that is not a mismatch
+    assert classify_pod(_pod(running_image=DIGEST)).image_status == "pulled"
+
+
+def test_same_version_different_builds_is_flagged():
+    other = "sha256:" + "0" * 64
+    pods = [classify_pod(_pod("a")), classify_pod(_pod("b", image_id=f"r@{other}"))]
+    svc = classify_service(ServiceInfo(id="ns/Deployment/x", namespace="ns", kind="Deployment", name="x",
+                                       status="healthy", pods=pods))
+    assert svc.mixed_builds and svc.status == "warning" and "different image builds" in svc.reason
+    assert svc.image_digests == sorted([DIGEST, other]) and svc.pods_pulled == 2
 
 
 def test_majority_needs_a_clear_leader():

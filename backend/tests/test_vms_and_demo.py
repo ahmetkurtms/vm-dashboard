@@ -6,7 +6,7 @@ from app.grouping import group_services
 from app.health import classify_node, classify_pod
 from app.main import create_app
 from app.models import ClusterSnapshot
-from app.vms import add_drift, fleet_versions, vms_of
+from app.vms import add_drift, fleet_digests, fleet_versions, vms_of
 
 from .factories import NOW, node, pod
 
@@ -20,8 +20,9 @@ def _demo_vms():
         [vm] = vms_of(fleet.collect(ref, SETTINGS, None, at=NOW), detail=True)
         out[vm.name] = vm
     fleet_map = fleet_versions(list(out.values()))
+    digests = fleet_digests(list(out.values()), fleet_map)
     for vm in out.values():
-        add_drift(vm, vm.services, fleet_map)
+        add_drift(vm, vm.services, fleet_map, digests)
     return out
 
 
@@ -42,6 +43,14 @@ def test_demo_fleet_scenarios():
         ("simulation/physics-engine", "2.5.0-rc1", "2.4.1")]
     assert vms["sim-vm-07"].main_version == "2.3.8" and len(vms["sim-vm-07"].version_drift) == 13
     assert vms["sim-vm-01"].version_drift == []
+
+    # images: vm-02 pulled another build of terrain-service under the same tag; vm-08 cannot pull
+    [d] = vms["sim-vm-02"].version_drift
+    assert (d.service, d.kind, d.version) == ("simulation/terrain-service", "build", "2.4.1")
+    assert d.digest and d.usual_digest and d.digest != d.usual_digest
+    comms = next(s for s in vms["sim-vm-08"].services if s.name == "comms-gateway")
+    assert comms.pods_pull_failed == 1 and comms.pods_pulled >= 1
+    assert all(s.pods_pull_failed == 0 for s in vms["sim-vm-01"].services)
 
 
 def test_multi_node_cluster_splits_into_vms():

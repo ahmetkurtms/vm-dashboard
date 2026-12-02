@@ -1,16 +1,18 @@
-import { Check, Minus, X } from "lucide-react";
+import { Check, ChevronRight, Lightbulb, Minus, X } from "lucide-react";
 import { useEffect } from "react";
-import { age, bytes, clockTime, cores, ver } from "../format";
-import type { PodInfo, ServiceInfo } from "../types";
-import { StatusBadge } from "./StatusBadge";
+import { IMAGE_LABEL, IMAGE_TONE, age, bytes, clockTime, cores, ver } from "../format";
+import type { PodInfo, Recommendation, ServiceInfo } from "../types";
+import { RecDetails, SeverityIcon } from "./Recommendations";
+import { StatusBadge, StatusIcon } from "./StatusBadge";
 
 interface Props {
   pod: PodInfo;
   service: ServiceInfo | undefined;
+  recommendations: Recommendation[];
   onClose: () => void;
 }
 
-export function PodDrawer({ pod, service, onClose }: Props) {
+export function PodDrawer({ pod, service, recommendations, onClose }: Props) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
@@ -47,8 +49,6 @@ export function PodDrawer({ pod, service, onClose }: Props) {
               <span className="text-warning"> (service is on {ver(service.version)})</span>
             )}
           </dd>
-          <dt>Image</dt>
-          <dd className="mono small">{pod.images.join(", ") || "–"}</dd>
           <dt>Phase</dt>
           <dd>{pod.phase ?? "–"}</dd>
           <dt>Node (VM)</dt>
@@ -72,6 +72,58 @@ export function PodDrawer({ pod, service, onClose }: Props) {
             </>
           )}
         </dl>
+
+        {recommendations.map((r) => (
+          <details className={`rec sev-${r.severity}`} key={r.key}>
+            <summary>
+              <ChevronRight size={16} className="chev" aria-hidden />
+              <Lightbulb size={16} className="recs-bulb" aria-hidden />
+              <SeverityIcon severity={r.severity} />
+              <span className="rec-title">What to do: {r.title}</span>
+            </summary>
+            <div className="rec-body">
+              <RecDetails rec={r} />
+            </div>
+          </details>
+        ))}
+
+        <h3 className="section-title">Image</h3>
+        {pod.containers.filter((c) => !c.init).map((c) => (
+          <dl className="facts image-facts" key={c.name}>
+            <dt>Container</dt>
+            <dd>{c.name}</dd>
+            <dt>Image</dt>
+            <dd className="mono small">{c.image ?? "–"}</dd>
+            {c.running_image && c.running_image !== c.image && (
+              <>
+                <dt>VM runs</dt>
+                <dd className="mono small">{c.running_image}</dd>
+              </>
+            )}
+            <dt>Digest</dt>
+            <dd className="mono small">{c.image_digest ?? <span className="muted">none (image not pulled)</span>}</dd>
+            <dt>Pulled</dt>
+            <dd className={`image-status text-${IMAGE_TONE[c.image_status]}`}>
+              <StatusIcon status={IMAGE_TONE[c.image_status]} size={15} /> {IMAGE_LABEL[c.image_status]}
+              {c.image_status !== "pulled" && c.state === "waiting" && c.reason ? ` (${c.reason})` : ""}
+            </dd>
+            <dt>Pull policy</dt>
+            <dd>{c.pull_policy ?? "–"}</dd>
+          </dl>
+        ))}
+        {service && pod.image_digest && service.image_digest && pod.image_digest !== service.image_digest && (
+          <p className="message box-warning small">
+            This pod runs a different image build than most pods of {service.name} ({service.image_digest}).
+          </p>
+        )}
+        {pod.containers.filter((c) => !c.init).length === 0 && (
+          <dl className="facts image-facts">
+            <dt>Image</dt>
+            <dd className="mono small">{pod.images.join(", ") || "–"}</dd>
+            <dt>Pulled</dt>
+            <dd className="muted">No container status ({pod.status === "evicted" ? "pod was evicted" : "not started"})</dd>
+          </dl>
+        )}
 
         <h3 className="section-title">Containers</h3>
         <table className="table">

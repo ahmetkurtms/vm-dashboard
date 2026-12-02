@@ -1,4 +1,9 @@
-"""Works out a service's / pod's version: a version label if there is one, else the main image tag."""
+"""Works out a service's / pod's version and which image build it runs.
+
+The version is the main container's image tag (registry/app:1.2.0.3675723 -> 1.2.0.3675723), as OpenLens
+shows it. Only when the image has no usable tag (none, `latest`, or a bare digest) does a version label decide.
+The build is the image digest the VM actually pulled (status.containerStatuses[].imageID).
+"""
 
 from __future__ import annotations
 
@@ -23,6 +28,54 @@ def image_tag(image: Optional[str]) -> Optional[str]:
     return "latest"
 
 
+def explicit_tag(image: Optional[str]) -> Optional[str]:
+    """The tag written in the image reference, or None (no tag / digest only)."""
+    if not image or image.startswith("sha256:"):  # a bare image id, as containerd sometimes reports
+        return None
+    last = image.partition("@")[0].rsplit("/", 1)[-1]
+    return last.rsplit(":", 1)[1] if ":" in last else None
+
+
+def image_digest(image_id: Optional[str]) -> Optional[str]:
+    """docker-pullable://r/app@sha256:ab.. , r/app@sha256:ab.. or sha256:ab.. -> sha256:ab.."""
+    if not image_id:
+        return None
+    i = image_id.find("sha256:")
+    return image_id[i:] if i >= 0 else None
+
+
+# Container "waiting" reasons that mean the image could not be pulled.
+PULL_FAILED_REASONS = {
+    "ErrImagePull", "ImagePullBackOff", "InvalidImageName", "ErrImageNeverPull",
+    "RegistryUnavailable", "SignatureValidationFailed", "ImageInspectError",
+}
+
+
+def image_status(spec_image: Optional[str], running_image: Optional[str], image_id: Optional[str],
+                 state: str, reason: Optional[str]) -> str:
+    """pulled | failed | mismatch (runs another tag than the spec asks for) | pulling | unknown"""
+    if state == "waiting" and reason in PULL_FAILED_REASONS:
+        return "failed"
+    if image_id or state in ("running", "terminated"):
+        want, have = explicit_tag(spec_image), explicit_tag(running_image)
+        if want and have and want != have:
+            return "mismatch"
+        return "pulled"
+    if state == "waiting":
+        return "pulling"
+    return "unknown"
+
+
+IMAGE_SEVERITY = {"pulled": 0, "unknown": 1, "pulling": 2, "mismatch": 3, "failed": 4}
+
+
+def _version(images: list[str], *label_sets: Optional[dict]) -> Optional[str]:
+    tag = explicit_tag(images[0]) if images else None
+    if tag and tag != "latest":
+        return tag
+    return _label_version(*label_sets) or (image_tag(images[0]) if images else None)
+
+
 def _label_version(*label_sets: Optional[dict]) -> Optional[str]:
     for labels in label_sets:
         for key in VERSION_LABELS:
@@ -39,16 +92,14 @@ def _main_images(pod_spec: Optional[dict]) -> list[str]:
 
 def pod_version(pod: dict) -> tuple[Optional[str], list[str]]:
     images = _main_images(pod.get("spec"))
-    labels = (pod.get("metadata") or {}).get("labels")
-    return _label_version(labels) or (image_tag(images[0]) if images else None), images
+    return _version(images, (pod.get("metadata") or {}).get("labels")), images
 
 
 def workload_version(obj: dict) -> tuple[Optional[str], list[str]]:
     spec = obj.get("spec") or {}
     template = spec.get("template") or ((spec.get("jobTemplate") or {}).get("spec") or {}).get("template") or {}
     images = _main_images(template.get("spec"))
-    version = _label_version((obj.get("metadata") or {}).get("labels"), (template.get("metadata") or {}).get("labels"))
-    return version or (image_tag(images[0]) if images else None), images
+    return _version(images, (obj.get("metadata") or {}).get("labels"), (template.get("metadata") or {}).get("labels")), images
 
 
 def most_common(values: Iterable[Optional[str]]) -> Optional[str]:

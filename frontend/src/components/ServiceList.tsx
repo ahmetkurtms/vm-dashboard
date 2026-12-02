@@ -1,12 +1,15 @@
 import { ChevronRight } from "lucide-react";
 import { Fragment, useState } from "react";
-import { age, STATUS_LABEL, ver } from "../format";
-import type { PodInfo, ServiceInfo } from "../types";
+import { age, IMAGE_LABEL, shortDigest, STATUS_LABEL, ver } from "../format";
+import type { PodInfo, Recommendation, ServiceInfo } from "../types";
+import { AdviceLink } from "./ServiceBox";
 import { StatusBadge, StatusIcon } from "./StatusBadge";
 
 interface Props {
   services: ServiceInfo[];
   fleetVersions: Record<string, string>; // service id -> version most VMs run
+  fleetDigests: Record<string, string>; // service id -> image digest most VMs on that version pulled
+  adviceFor: (s: ServiceInfo) => Recommendation | undefined;
   onPodClick: (pod: PodInfo) => void;
   onlyProblems: boolean;
 }
@@ -17,7 +20,7 @@ const MAX_DOTS = 24;
  * Services as a calm, scannable list: one row per service, its pods as small status squares.
  * Click a row to see its pods; click a pod (square or row) for its details.
  */
-export function ServiceList({ services, fleetVersions, onPodClick, onlyProblems }: Props) {
+export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, onPodClick, onlyProblems }: Props) {
   const [open, setOpen] = useState<Set<string>>(new Set());
   const toggle = (id: string) =>
     setOpen((prev) => {
@@ -54,6 +57,9 @@ export function ServiceList({ services, fleetVersions, onPodClick, onlyProblems 
             const usual = fleetVersions[s.id];
             const drift = !!usual && s.version !== usual;
             const mixed = s.pod_versions.length > 1;
+            const usualDigest = fleetDigests[s.id];
+            const buildDrift = !drift && !!usualDigest && !!s.image_digest && s.image_digest !== usualDigest;
+            const advice = adviceFor(s);
             const pods = onlyProblems ? s.pods.filter((p) => p.status !== "healthy") : s.pods;
             const hidden = s.pods.length - pods.length;
             const notes = [
@@ -61,7 +67,11 @@ export function ServiceList({ services, fleetVersions, onPodClick, onlyProblems 
               s.evicted_count > 0 && `${s.evicted_count} evicted`,
               drift && `most VMs run ${ver(usual)}`,
               mixed && `pods on ${s.pod_versions.map(ver).join(", ")}`,
+              s.pods_pull_failed > 0 && `image pull failed on ${s.pods_pull_failed} pod(s)`,
+              buildDrift && `different image build than most VMs (they have ${shortDigest(usualDigest)})`,
+              s.mixed_builds && `${s.image_digests.length} image builds on one version`,
             ].filter(Boolean) as string[];
+            const flagged = drift || mixed || buildDrift || s.mixed_builds;
             return (
               <Fragment key={s.id}>
                 <tr
@@ -100,7 +110,7 @@ export function ServiceList({ services, fleetVersions, onPodClick, onlyProblems 
                           key={p.name}
                           type="button"
                           className={`pod-dot s-${p.status}`}
-                          title={`${p.name}\n${STATUS_LABEL[p.status]}: ${p.reason ?? ""}`}
+                          title={`${p.name}\n${STATUS_LABEL[p.status]}: ${p.reason ?? ""}\nImage: ${IMAGE_LABEL[p.image_status]}`}
                           aria-label={`Pod ${p.name}, ${STATUS_LABEL[p.status]}`}
                           onClick={(e) => {
                             e.stopPropagation();
@@ -114,12 +124,13 @@ export function ServiceList({ services, fleetVersions, onPodClick, onlyProblems 
                   </td>
                   <td>
                     {notes.length ? (
-                      <span className={`small ellipsis ${s.status !== "healthy" ? `text-${s.status}` : drift || mixed ? "text-warning" : "muted"}`} style={{ display: "block", fontWeight: 600 }} title={notes.join(" · ")}>
+                      <span className={`small ellipsis ${s.status !== "healthy" ? `text-${s.status}` : flagged ? "text-warning" : "muted"}`} style={{ display: "block", fontWeight: 600 }} title={notes.join(" · ")}>
                         {notes.join(" · ")}
                       </span>
                     ) : (
-                      <span className="faint">—</span>
+                      !advice && <span className="faint">—</span>
                     )}
+                    {advice && <AdviceLink advice={advice} />}
                   </td>
                 </tr>
                 {isOpen && (
