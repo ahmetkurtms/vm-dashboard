@@ -416,6 +416,7 @@ def _service_vars(s: ServiceInfo) -> dict[str, Any]:
         "service": s.name, "namespace": s.namespace, "kind": s.kind,
         "workload_ref": _workload_ref(s.kind, s.name), "version": s.version,
         "digest": s.image_digest, "image": s.images[0] if s.images else None,
+        "builds_note": s.builds_note,
     }
 
 

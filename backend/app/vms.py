@@ -13,7 +13,7 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
-from .health import classify_service, worst
+from .health import classify_service, vm_status, worst
 from .models import ClusterSnapshot, Counts, NodeInfo, ServiceInfo, Status, WarningEvent
 from .recommendations import Recommendation
 from .versions import majority, most_common
@@ -163,7 +163,7 @@ def build_vm(snap: ClusterSnapshot, node: Optional[NodeInfo], detail: bool = Fal
         error=snap.error,
     )
     if node is None:  # unreachable or not checked yet
-        vm = dict(common, status=snap.status, reason=snap.reason)
+        vm = dict(common, status=vm_status(snap.status), reason=snap.reason)
         return VMDetail(**vm, partial_errors=snap.partial_errors, duration_ms=snap.duration_ms) if detail else VMSummary(**vm)
 
     services = _services_on(snap, node.name)
@@ -171,7 +171,7 @@ def build_vm(snap: ClusterSnapshot, node: Optional[NodeInfo], detail: bool = Fal
     counts = _counts(services, node, events)
     vm = dict(
         common,
-        status=worst([node.status] + [s.status for s in services]),
+        status=vm_status(worst([node.status] + [s.status for s in services])),
         reason=_reason(node, counts),
         internal_ip=node.internal_ip,
         cpu_percent=node.cpu_percent,

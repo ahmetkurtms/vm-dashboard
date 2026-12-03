@@ -87,11 +87,14 @@ def test_running_another_tag_than_the_spec_asks_for():
 
 def test_same_version_different_builds_is_flagged():
     other = "sha256:" + "0" * 64
-    pods = [classify_pod(_pod("a")), classify_pod(_pod("b", image_id=f"r@{other}"))]
+    pods = [classify_pod(_pod("a")), classify_pod(_pod("c")), classify_pod(_pod("b", image_id=f"r@{other}"))]
     svc = classify_service(ServiceInfo(id="ns/Deployment/x", namespace="ns", kind="Deployment", name="x",
                                        status="healthy", pods=pods))
-    assert svc.mixed_builds and svc.status == "warning" and "different image builds" in svc.reason
-    assert svc.image_digests == sorted([DIGEST, other]) and svc.pods_pulled == 2
+    assert svc.mixed_builds and svc.status == "warning"
+    # says which pod differs, out of how many, and the tag they share
+    assert svc.reason == svc.builds_note == (
+        f"1 of 3 pods runs a different image than the others, though all are tagged {pods[0].version} (b)")
+    assert svc.image_digests == sorted([DIGEST, other]) and svc.pods_pulled == 3
 
 
 def test_majority_needs_a_clear_leader():

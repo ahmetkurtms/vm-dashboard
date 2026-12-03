@@ -33,6 +33,12 @@ def worst(statuses: Iterable[str], default: str = "healthy") -> str:
     return result
 
 
+def vm_status(status: str) -> str:
+    """A VM (or cluster) is only Healthy, Unhealthy or Unreachable (or not checked yet). Warnings and
+    evicted pods on it are shown as issues, not as its status."""
+    return "healthy" if status in ("warning", "evicted") else status
+
+
 # ---------------------------------------------------------------- quantities
 
 _BIN = {"Ki": 2**10, "Mi": 2**20, "Gi": 2**30, "Ti": 2**40, "Pi": 2**50, "Ei": 2**60}
@@ -260,7 +266,7 @@ def classify_service(svc: ServiceInfo) -> ServiceInfo:
             reason = reason or "Scaled to 0"
 
     if svc.mixed_builds and SEVERITY[status] < SEVERITY["warning"]:
-        status, reason = "warning", "Same version, different image builds"
+        status, reason = "warning", svc.builds_note
 
     svc.status = status
     svc.reason = reason
@@ -273,11 +279,25 @@ def _image_summary(svc: ServiceInfo, active: list[PodInfo]) -> None:
     svc.pods_pull_failed = sum(p.image_status == "failed" for p in active)
     svc.image_digests = sorted({p.image_digest for p in active if p.image_digest})
     svc.image_digest = most_common(p.image_digest for p in active)
-    by_version: dict[Optional[str], set[str]] = {}
+    by_version: dict[Optional[str], list[PodInfo]] = {}
     for p in active:
         if p.image_digest:
-            by_version.setdefault(p.version, set()).add(p.image_digest)
-    svc.mixed_builds = any(len(d) > 1 for d in by_version.values())
+            by_version.setdefault(p.version, []).append(p)
+    svc.mixed_builds, svc.builds_note = False, None
+    for version, pods in by_version.items():
+        usual = most_common(p.image_digest for p in pods)
+        odd = [p.name for p in pods if p.image_digest != usual]
+        if odd:
+            svc.mixed_builds, svc.builds_note = True, _builds_note(version, odd, len(pods))
+            break
+
+
+def _builds_note(version: Optional[str], odd: list[str], total: int) -> str:
+    """E.g. "1 of 3 pods runs a different image than the others, though all are tagged 1.2.0 (web-7d4f)"."""
+    tag = f"tagged {version}" if version else "on the same tag"
+    names = ", ".join(odd[:3]) + (f" +{len(odd) - 3} more" if len(odd) > 3 else "")
+    verb = "runs" if len(odd) == 1 else "run"
+    return f"{len(odd)} of {total} pods {verb} a different image than the others, though all are {tag} ({names})"
 
 
 # ---------------------------------------------------------------- nodes

@@ -33,6 +33,9 @@ def test_demo_fleet_scenarios():
     assert vms["sim-vm-03"].counts.pods_evicted == 3 and "MemoryPressure" in vms["sim-vm-03"].bad_conditions
     assert vms["sim-vm-06"].status == "unreachable" and vms["sim-vm-06"].services == []
     assert vms["sim-vm-10"].reason.startswith("Cordoned")
+    # a VM is only ever healthy, unhealthy or unreachable: warnings (vm-03's MemoryPressure) show as issues
+    assert {vm.status for vm in vms.values()} <= {"healthy", "unhealthy", "unreachable"}
+    assert vms["sim-vm-03"].counts.nodes_warning == 1 and vms["sim-vm-03"].status in ("healthy", "unhealthy")
 
     physics = next(s for s in vms["sim-vm-04"].services if s.name == "physics-engine")
     assert physics.status == "unhealthy" and physics.version == "2.5.0-rc1"

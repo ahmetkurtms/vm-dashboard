@@ -16,7 +16,7 @@ type NumberKey = Exclude<keyof EditableSettings, "exclude_namespaces" | "display
 const CHOICES: { key: NumberKey; label: string; hint: string; options: number[]; format: (n: number) => string }[] = [
   { key: "interval_minutes", label: "Check every", hint: "How often all VMs are checked.", options: [5, 10, 15, 30, 60], format: (n) => (n >= 60 ? `${n / 60} h` : `${n} min`) },
   { key: "history_days", label: "Keep history for", hint: "Older checks are deleted from the local database.", options: [1, 3, 7, 14, 30], format: (n) => `${n} day${n === 1 ? "" : "s"}` },
-  { key: "usage_warning_percent", label: "Warn when CPU or memory is above", hint: "A VM above this usage is marked Warning.", options: [70, 75, 80, 85, 90, 95], format: (n) => `${n}%` },
+  { key: "usage_warning_percent", label: "Warn when CPU or memory is above", hint: "A VM above this usage is flagged under Needs attention.", options: [70, 75, 80, 85, 90, 95], format: (n) => `${n}%` },
   { key: "pending_grace_minutes", label: "Flag a pending pod after", hint: "Pods that are starting get this long before they count as a problem.", options: [1, 2, 5, 10, 15], format: (n) => `${n} min` },
   { key: "request_timeout_seconds", label: "API request timeout", hint: "How long to wait for each Kubernetes API call.", options: [5, 10, 20, 30, 60], format: (n) => `${n} s` },
   { key: "auth_plugin_timeout_seconds", label: "Login plugin timeout", hint: "How long a login (e.g. kubectl oidc-login in the browser) may take.", options: [30, 60, 120, 300, 600], format: (n) => (n >= 60 ? `${n / 60} min` : `${n} s`) },

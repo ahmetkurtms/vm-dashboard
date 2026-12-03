@@ -44,7 +44,7 @@
 #                {memory_to_free}, {heaviest_evicted}   (the last ones come from the kubelet's eviction messages)
 #   node rules:  {condition}, {condition_message}
 #   service:     {service}, {namespace}, {kind}, {workload_ref} (e.g. deployment/web), {version}, {image},
-#                {digest}, {usual_version}, {usual_digest}
+#                {digest}, {usual_version}, {usual_digest}, {builds_note} (which pods run another image)
 #   pod rules:   all service variables, plus {pod}, {container}, {pod_reason}, {message}, {event} (its latest
 #                warning event), {restarts},
 #                {memory_limit}, {memory_request}, {running_image}, and for a group: {count}, {pods},
@@ -567,7 +567,10 @@ rules:
     level: service
     match: {mixed_builds: true}
     severity: warning
-    title: "{service}: pods on the same version run different image builds"
+    title: "{service}: pods with the same tag run different images"
+    why:
+      - "{builds_note}."
+      - "The image tag was probably pushed again with new content: pods started before that still run the old image, pods started after it run the new one. They can behave differently even though they show the same version."
     steps:
       - text: "Restart it so every pod pulls the same image (needs imagePullPolicy Always)."
         command: "{kubectl} -n {namespace} rollout restart {workload_ref}"

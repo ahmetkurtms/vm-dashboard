@@ -18,7 +18,8 @@ export const vmHref = (vm: { cluster_id: string; node: string | null }, pod?: st
 type Filter = string;
 type View = "table" | "grid";
 
-const VM_STATUSES: Status[] = ["healthy", "warning", "unhealthy", "unreachable", "pending"];
+/** A VM is only ever one of these: warnings on it show as issues, not as its status. */
+const VM_STATUSES: Status[] = ["healthy", "unhealthy", "unreachable", "pending"];
 const isFilter = (f: unknown): f is Filter =>
   f === "all" || f === "attention" || (typeof f === "string" && VM_STATUSES.some((s) => f === `vm:${s}`));
 
@@ -283,7 +284,7 @@ function VMCard({ vm, fleetVersion }: { vm: VMSummary; fleetVersion: string | nu
 /** VM health in one short strip: a small donut, then one clickable tile per status. */
 function Summary({ vms, filter, setFilter }: { vms: VMSummary[]; filter: Filter; setFilter: (f: Filter) => void }) {
   const by = (s: Status) => vms.filter((v) => v.status === s).length;
-  const vmSlices: Slice[] = (["healthy", "warning", "unhealthy", "unreachable", "pending"] as Status[]).map((s) => ({
+  const vmSlices: Slice[] = VM_STATUSES.map((s) => ({
     key: `vm:${s}`,
     label: STATUS_LABEL[s],
     value: by(s),

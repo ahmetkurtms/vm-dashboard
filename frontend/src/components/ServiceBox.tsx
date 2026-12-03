@@ -1,4 +1,4 @@
-import { IMAGE_LABEL, STATUS_LABEL, shortDigest, ver } from "../format";
+import { buildsByPod, IMAGE_LABEL, STATUS_LABEL, shortDigest, ver } from "../format";
 import type { PodInfo, Recommendation, ServiceInfo } from "../types";
 import { AdviceLink } from "./Recommendations";
 import { StatusBadge, StatusIcon } from "./StatusBadge";
@@ -93,15 +93,15 @@ export function ServiceBox({ service, usualVersion, usualDigest, advice, onAdvic
             </div>
           )}
           {service.mixed_builds && (
-            <div title={service.image_digests.join("\n")}>
-              <span aria-hidden>!</span> Pods on the same version run {service.image_digests.length} different image builds
+            <div title={buildsByPod(service)}>
+              <span aria-hidden>!</span> {service.builds_note}
             </div>
           )}
         </div>
       )}
       {(service.reason || service.evicted_count > 0) && (
         <div className="service-notes">
-          {service.reason && service.status !== "healthy" && (
+          {service.reason && service.status !== "healthy" && service.reason !== service.builds_note && (
             <span className={`reason text-${service.status}`}>{service.reason}</span>
           )}
           {service.evicted_count > 0 && (
