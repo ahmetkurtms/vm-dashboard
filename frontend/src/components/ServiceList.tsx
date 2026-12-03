@@ -1,9 +1,9 @@
-import { ChevronRight } from "lucide-react";
-import { Fragment, useState } from "react";
-import { age, clockTime, IMAGE_LABEL, shortDigest, STATUS_LABEL, ver } from "../format";
+import { ChevronRight, CirclePause } from "lucide-react";
+import { Fragment, type MouseEvent, useState } from "react";
+import { age, clockTime, containerTone, IMAGE_LABEL, newestPod, podStatusText, serviceStatusText, shortDigest, ver } from "../format";
 import type { PodInfo, Recommendation, ServiceInfo } from "../types";
 import { AdviceLink } from "./Recommendations";
-import { StatusBadge, StatusIcon } from "./StatusBadge";
+import { StatusIcon } from "./StatusBadge";
 
 interface Props {
   services: ServiceInfo[];
@@ -16,11 +16,61 @@ interface Props {
   checkedAt: string | null; // the VM's last check: pod ages are measured then
 }
 
-const MAX_DOTS = 24;
+const MAX_SQUARES = 30;
 
 /**
- * Services as a calm, scannable list: one row per service, its pods as small status squares.
- * Click a row to see its pods; click a pod (square or row) for its details.
+ * One square per container, grouped by pod, as OpenLens shows them: green running, amber not ready yet,
+ * grey outline waiting, red broken, grey finished; an evicted pod is one dashed square. Click one for its pod.
+ */
+function Containers({ pods, onPodClick }: { pods: PodInfo[]; onPodClick: (pod: PodInfo) => void }) {
+  let shown = 0;
+  const total = pods.reduce((n, p) => n + (p.status === "evicted" ? 1 : Math.max(p.containers.filter((c) => !c.init).length, p.total_containers, 1)), 0);
+  return (
+    <div className="ctr-groups">
+      {pods.map((p) => {
+        if (shown >= MAX_SQUARES) return null;
+        const open = (e: MouseEvent) => {
+          e.stopPropagation();
+          onPodClick(p);
+        };
+        if (p.status === "evicted") {
+          shown++;
+          return <button key={p.name} type="button" className="ctr evicted" title={`${p.name}\nEvicted`} aria-label={`Pod ${p.name}, evicted`} onClick={open} />;
+        }
+        const main = p.containers.filter((c) => !c.init);
+        // not started yet: no container statuses, one waiting square per container in the spec
+        const squares = main.length
+          ? main.map((c) => ({ key: c.name, tone: containerTone(c), label: `${c.name}: ${c.state}${c.reason ? ` (${c.reason})` : ""}${c.restarts ? `, ${c.restarts} restarts` : ""}` }))
+          : Array.from({ length: Math.max(p.total_containers, 1) }, (_, i) => ({ key: String(i), tone: "waiting" as const, label: "not started" }));
+        return (
+          <span key={p.name} className="ctr-group">
+            {squares.map((sq) => {
+              if (shown >= MAX_SQUARES) return null;
+              shown++;
+              return (
+                <button
+                  key={sq.key}
+                  type="button"
+                  className={`ctr ${sq.tone}`}
+                  title={`${p.name}\n${sq.label}\nImage: ${IMAGE_LABEL[p.image_status]}`}
+                  aria-label={`Pod ${p.name}, container ${sq.label}`}
+                  onClick={open}
+                />
+              );
+            })}
+          </span>
+        );
+      })}
+      {total > MAX_SQUARES && <span className="small faint">+{total - MAX_SQUARES}</span>}
+      {pods.length === 0 && <span className="small faint">no pods</span>}
+    </div>
+  );
+}
+
+/**
+ * Services as a calm, scannable list, with the columns OpenLens shows for pods: containers, restarts, age and
+ * the status in Kubernetes words (Running, Pending, CrashLoopBackOff...). Click a row to see its pods; click a
+ * pod or a container square for its details.
  */
 export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, onAdvice, onPodClick, onlyProblems, checkedAt }: Props) {
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -37,11 +87,13 @@ export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, 
       <table className="svc-table">
         <colgroup>
           <col />
-          <col style={{ width: 160 }} />
-          <col style={{ width: 170 }} />
-          <col style={{ width: 100 }} />
+          <col style={{ width: 175 }} />
+          <col style={{ width: 140 }} />
+          <col style={{ width: 75 }} />
+          <col style={{ width: "16%" }} />
+          <col style={{ width: 85 }} />
+          <col style={{ width: 95 }} />
           <col style={{ width: "22%" }} />
-          <col style={{ width: "24%" }} />
         </colgroup>
         <thead>
           <tr>
@@ -49,7 +101,9 @@ export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, 
             <th>Status</th>
             <th>Version</th>
             <th>Ready</th>
-            <th>Pods</th>
+            <th>Containers</th>
+            <th className="num">Restarts</th>
+            <th title="Age of its newest pod when the VM was last checked">Age</th>
             <th>Notes</th>
           </tr>
         </thead>
@@ -64,6 +118,9 @@ export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, 
             const advice = adviceFor(s);
             const pods = onlyProblems ? s.pods.filter((p) => p.status !== "healthy") : s.pods;
             const hidden = s.pods.length - pods.length;
+            const active = s.pods.filter((p) => p.status !== "evicted");
+            const restarts = active.reduce((n, p) => n + p.restarts, 0);
+            const newest = newestPod(active);
             const notes = [
               s.status !== "healthy" && s.reason,
               s.evicted_count > 0 && `${s.evicted_count} evicted`,
@@ -77,7 +134,7 @@ export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, 
             return (
               <Fragment key={s.id}>
                 <tr
-                  className={`svc-row ${isOpen ? "open" : ""}`}
+                  className={`svc-row ${isOpen ? "open" : ""} ${s.not_running ? "idle" : ""}`}
                   onClick={() => toggle(s.id)}
                   tabIndex={0}
                   aria-expanded={isOpen}
@@ -97,7 +154,17 @@ export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, 
                     </div>
                   </td>
                   <td>
-                    <StatusBadge status={s.status} />
+                    {s.not_running ? (
+                      // nothing of it runs (e.g. kubectl scale --replicas=0)
+                      <span className="idle-status" title="The workload exists but asks for no pods, so nothing of it is running">
+                        <CirclePause size={14} aria-hidden /> {serviceStatusText(s)}
+                      </span>
+                    ) : (
+                      <span className={`badge badge-md s-${s.status}`} title={s.reason ?? undefined}>
+                        <StatusIcon status={s.status} size={14} />
+                        {serviceStatusText(s)}
+                      </span>
+                    )}
                   </td>
                   <td>
                     <span className={`version-tag ${drift ? "drift" : ""}`} title={[ver(s.version) + (drift ? ` (most VMs run ${ver(usual)})` : ""), ...s.images].join("\n")}>
@@ -106,23 +173,14 @@ export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, 
                   </td>
                   <td className="tabular big-num">{s.desired != null ? `${s.ready}/${s.desired}` : <span className="faint">—</span>}</td>
                   <td>
-                    <div className="pod-dots">
-                      {s.pods.slice(0, MAX_DOTS).map((p) => (
-                        <button
-                          key={p.name}
-                          type="button"
-                          className={`pod-dot s-${p.status}`}
-                          title={`${p.name}\n${STATUS_LABEL[p.status]}: ${p.reason ?? ""}\nImage: ${IMAGE_LABEL[p.image_status]}`}
-                          aria-label={`Pod ${p.name}, ${STATUS_LABEL[p.status]}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onPodClick(p);
-                          }}
-                        />
-                      ))}
-                      {s.pods.length > MAX_DOTS && <span className="small faint">+{s.pods.length - MAX_DOTS}</span>}
-                      {s.pods.length === 0 && <span className="small faint">no pods</span>}
-                    </div>
+                    <Containers pods={s.pods} onPodClick={onPodClick} />
+                  </td>
+                  <td className={`num tabular ${restarts ? "" : "faint"}`}>{active.length ? restarts : "—"}</td>
+                  <td
+                    className="tabular muted"
+                    title={active.length > 1 ? active.map((p) => `${p.name}: ${age(p.created_at, checkedAt)}`).join("\n") : undefined}
+                  >
+                    {newest ? age(newest.created_at, checkedAt) : <span className="faint">—</span>}
                   </td>
                   <td>
                     {notes.length ? (
@@ -137,21 +195,23 @@ export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, 
                 </tr>
                 {isOpen && (
                   <tr className="svc-pods">
-                    <td colSpan={6}>
+                    <td colSpan={8}>
                       <table className="pod-rows">
                         <colgroup>
                           <col />
-                          <col style={{ width: 140 }} />
-                          <col style={{ width: "26%" }} />
-                          <col style={{ width: 110 }} />
+                          <col style={{ width: "14%" }} />
+                          <col style={{ width: 160 }} />
+                          <col style={{ width: "20%" }} />
+                          <col style={{ width: 90 }} />
                           <col style={{ width: 130 }} />
-                          <col style={{ width: 120 }} />
+                          <col style={{ width: 110 }} />
                         </colgroup>
                         <thead>
                           <tr>
                             <th>
                               <span className="pod-cell">Pod</span>
                             </th>
+                            <th>Containers</th>
                             <th>Status</th>
                             <th>Reason</th>
                             <th>Restarts</th>
@@ -160,39 +220,45 @@ export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, 
                           </tr>
                         </thead>
                         <tbody>
-                          {pods.map((p) => (
-                            <tr key={p.name} onClick={() => onPodClick(p)} title="Show pod details">
-                              <td>
-                                <span className="pod-cell">
-                                  <StatusIcon status={p.status} />
-                                  <span className="wrap">{p.name}</span>
-                                </span>
-                              </td>
-                              <td className={`text-${p.status}`} style={{ fontWeight: 500 }}>
-                                {STATUS_LABEL[p.status]}
-                              </td>
-                              <td className="muted" title={p.message ?? p.reason ?? ""}>
-                                {p.reason ?? "—"}
-                              </td>
-                              <td className="muted tabular">{p.restarts > 0 ? `${p.restarts} restart${p.restarts > 1 ? "s" : ""}` : "no restarts"}</td>
-                              <td>
-                                <span className={`version-tag ${p.version && p.version !== s.version ? "drift" : ""}`}>{ver(p.version)}</span>
-                              </td>
-                              <td className="muted tabular" title={p.created_at ? `Created ${clockTime(p.created_at)}` : undefined}>
-                                {age(p.created_at, checkedAt)}
-                              </td>
-                            </tr>
-                          ))}
+                          {pods.map((p) => {
+                            const status = podStatusText(p);
+                            return (
+                              <tr key={p.name} onClick={() => onPodClick(p)} title="Show pod details">
+                                <td>
+                                  <span className="pod-cell">
+                                    <StatusIcon status={p.status} />
+                                    <span className="wrap">{p.name}</span>
+                                  </span>
+                                </td>
+                                <td>
+                                  <Containers pods={[p]} onPodClick={onPodClick} />
+                                </td>
+                                <td className={`text-${p.status}`} style={{ fontWeight: 500 }}>
+                                  {status}
+                                </td>
+                                <td className="muted" title={p.message ?? p.reason ?? ""}>
+                                  {p.reason && p.reason !== status && p.reason !== p.phase ? p.reason : "—"}
+                                </td>
+                                <td className="muted tabular">{p.restarts}</td>
+                                <td>
+                                  <span className={`version-tag ${p.version && p.version !== s.version ? "drift" : ""}`}>{ver(p.version)}</span>
+                                </td>
+                                <td className="muted tabular" title={p.created_at ? `Created ${clockTime(p.created_at)}` : undefined}>
+                                  {age(p.created_at, checkedAt)}
+                                </td>
+                              </tr>
+                            );
+                          })}
                           {pods.length === 0 && (
                             <tr>
-                              <td colSpan={6} className="faint">
+                              <td colSpan={7} className="faint">
                                 <span className="pod-cell">{s.pods.length ? "No problem pods." : "No pods."}</span>
                               </td>
                             </tr>
                           )}
                           {hidden > 0 && pods.length > 0 && (
                             <tr>
-                              <td colSpan={6} className="faint small">
+                              <td colSpan={7} className="faint small">
                                 <span className="pod-cell">+{hidden} healthy pod(s) hidden</span>
                               </td>
                             </tr>
