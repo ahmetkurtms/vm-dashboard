@@ -1,17 +1,17 @@
 import { Container, LayoutGrid, Lightbulb, Rows3, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, usePolling } from "../api";
-import { Donut, type Slice } from "../components/Donut";
+import type { Slice } from "../components/Donut";
 import { ImagesTable } from "../components/ImagesTable";
 import { ChangesList, EventFilter, eventNamespace, EventsList } from "../components/Lists";
-import { NodeCard } from "../components/NodeCard";
 import { PodDrawer } from "../components/PodDrawer";
 import { adviceForPod, flatten, podForAdvice, vmAdvice, VMAdviceDrawer } from "../components/Recommendations";
 import { ServiceBox } from "../components/ServiceBox";
 import { ServiceList } from "../components/ServiceList";
 import { StatusBadge } from "../components/StatusBadge";
+import { VMStrip } from "../components/VMStrip";
 import { usePersistent } from "../hooks";
-import { SEVERITY, shortDigest, timeAgo, ver } from "../format";
+import { SEVERITY, timeAgo, ver } from "../format";
 import type { PodInfo, Recommendation, ServiceInfo, Status } from "../types";
 
 interface Props {
@@ -190,53 +190,8 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, intervalMin
         </div>
       )}
 
-      {/* Pods chart top left, the node on the right: the two things to see first */}
-      {vm.node_info && (
-        <section className="vm-top">
-          <article className="panel">
-            <header className="card-head">
-              <h3 className="panel-title">
-                Workloads <span className="faint" style={{ fontWeight: 400 }}>· {c.services} services</span>
-              </h3>
-              <span className="vm-version small muted">
-                Version <span className="version-tag big">{ver(vm.main_version)}</span>
-              </span>
-            </header>
-            <div className="workloads">
-              <Donut
-                slices={podSlices}
-                centerLabel="pods"
-                unit={["pod", "pods"]}
-                selected={podStatus}
-                onSelect={(k) => setPodStatus(k as Status | null)}
-                size={136}
-              />
-            </div>
-            {vm.version_drift.length > 0 ? (
-              <div className="version-notes small">
-                <strong>Different from most VMs:</strong>
-                <ul className="drift-list">
-                  {vm.version_drift.map((d) =>
-                    d.kind === "build" ? (
-                      <li key={d.service} title={`This VM: ${d.digest}\nMost VMs: ${d.usual_digest}`}>
-                        {d.service}: <strong>{ver(d.version)}</strong>, but a different image build {shortDigest(d.digest)}{" "}
-                        <span className="muted">(most have {shortDigest(d.usual_digest)})</span>
-                      </li>
-                    ) : (
-                      <li key={d.service}>
-                        {d.service}: <strong>{ver(d.version)}</strong> <span className="muted">(most run {ver(d.usual)})</span>
-                      </li>
-                    ),
-                  )}
-                </ul>
-              </div>
-            ) : (
-              <div className="small faint">All services run the same versions and image builds as the other VMs.</div>
-            )}
-          </article>
-          <NodeCard node={vm.node_info} metricsAvailable={vm.metrics_available} checkedAt={vm.checked_at} />
-        </section>
-      )}
+      {/* The whole VM in one row, so the services list starts high on the page */}
+      {vm.node_info && <VMStrip key={vm.key} vm={vm} podSlices={podSlices} podStatus={podStatus} onPodStatus={setPodStatus} />}
 
       {vm.reachable && (
         <section style={{ display: "flex", flexDirection: "column", gap: 12 }}>

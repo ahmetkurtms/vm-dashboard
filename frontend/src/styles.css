@@ -380,7 +380,6 @@ a.vm-card:hover { border-color: var(--hairline-strong); box-shadow: 0 3px 10px r
   border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);
 }
 .version-notes span[aria-hidden] { color: var(--warning-ink); font-weight: 700; margin-right: 4px; }
-.drift-list { margin: 4px 0 0; padding-left: 20px; }
 .pod-version { color: var(--warning-ink); font-weight: 600; }
 
 /* ---------- lists (recent changes, events) ---------- */
@@ -435,10 +434,33 @@ a.vm-card:hover { border-color: var(--hairline-strong); box-shadow: 0 3px 10px r
 .key-version dd { margin: 0; display: flex; align-items: center; gap: 10px; min-width: 0; }
 .vm-header-status { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; max-width: 620px; }
 .vm-header-status .reason { font-size: 13.5px; font-weight: 600; text-align: right; color: var(--ink-c); }
-.vm-top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
-.vm-top .panel { display: flex; flex-direction: column; gap: 12px; padding: 16px 20px; }
-.workloads { display: flex; gap: 20px; align-items: center; }
-@media (max-width: 1100px) { .vm-top { grid-template-columns: 1fr; } }
+
+/* VM summary strip: pods, node, CPU, memory and version in one short row */
+.vm-strip { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 0; padding: 10px 16px; }
+.strip-item { display: flex; flex-direction: column; gap: 3px; padding: 0 22px; min-width: 0; }
+.strip-item:first-child { padding-left: 4px; }
+.strip-item + .strip-item { border-left: 1px solid var(--hairline); }
+.strip-label { font-size: 11px; font-weight: 600; color: var(--ink-3); text-transform: uppercase; letter-spacing: 0.04em; }
+.strip-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; min-height: 30px; }
+.strip-total { font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; margin-left: -4px; }
+.strip-meter { width: 270px; }
+.strip-drift {
+  flex-basis: 100%; display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px;
+  margin: 2px 4px 0; padding-top: 9px; border-top: 1px solid var(--hairline); font-size: 13.5px;
+}
+.strip-drift > svg { color: var(--warning); flex: none; align-self: center; }
+.strip-drift > strong { color: var(--warning-ink); font-weight: 600; white-space: nowrap; }
+.strip-drift .btn.link { font-size: 13px; white-space: nowrap; }
+.strip-detail { font-size: 12.5px; color: var(--ink-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.strip-meter .mini-meter { flex: 1; }
+.strip-meter .mini-meter .bar { max-width: none; }
+.strip-row .conditions { gap: 4px 14px; }
+.pod-count {
+  display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; margin: 0 -4px; border-radius: 6px;
+  border: none; background: none; cursor: pointer; font-size: 13.5px; color: var(--ink-c); font-variant-numeric: tabular-nums;
+}
+.pod-count:hover { background: var(--surface-hover); }
+.pod-count[aria-pressed="true"] { background: var(--accent-soft); }
 
 .conditions { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; }
 .cond { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; font-weight: 400; color: var(--ink-2); }
@@ -446,8 +468,6 @@ a.vm-card:hover { border-color: var(--hairline-strong); box-shadow: 0 3px 10px r
 .cond.warn { color: var(--warning-ink); font-weight: 600; }
 .cond svg { flex: none; }
 .cond.ok svg { color: var(--healthy); }
-.meters { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
-.facts-row { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 14px; font-weight: 400; color: var(--ink-2); }
 
 /* services — cards */
 .services-grid { grid-template-columns: repeat(auto-fill, minmax(min(400px, 100%), 1fr)); align-items: start; }
