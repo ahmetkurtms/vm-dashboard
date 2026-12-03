@@ -53,7 +53,8 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, intervalMin
     openedPod.current = openPod;
     const pod = findPod(openPod);
     if (pod) setSelected(pod);
-    window.history.replaceState(null, "", `#/vm/${encodeURIComponent(clusterId)}/${encodeURIComponent(node)}`);
+    // keep history.state: it holds the page depth the Back button uses
+    window.history.replaceState(window.history.state, "", `#/vm/${encodeURIComponent(clusterId)}/${encodeURIComponent(node)}`);
   }, [openPod, vm, clusterId, node]);
 
   const namespaces = useMemo(() => [...new Set(vm?.services.map((x) => x.namespace) ?? [])].sort(), [vm]);
