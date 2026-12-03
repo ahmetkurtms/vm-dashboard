@@ -40,13 +40,13 @@ def test_demo_fleet_scenarios():
 
     # drift: vm-04 runs a different physics-engine, vm-07 an older project everywhere
     assert [(d.service, d.version, d.usual) for d in vms["sim-vm-04"].version_drift] == [
-        ("simulation/physics-engine", "2.5.0-rc1", "2.4.1")]
+        ("auto-cu/physics-engine", "2.5.0-rc1", "2.4.1")]
     assert vms["sim-vm-07"].main_version == "2.3.8" and len(vms["sim-vm-07"].version_drift) == 15
     assert vms["sim-vm-01"].version_drift == []
 
     # images: vm-02 pulled another build of terrain-service under the same tag; vm-08 cannot pull
     [d] = vms["sim-vm-02"].version_drift
-    assert (d.service, d.kind, d.version) == ("simulation/terrain-service", "build", "2.4.1")
+    assert (d.service, d.kind, d.version) == ("auto-cu/terrain-service", "build", "2.4.1")
     assert d.digest and d.usual_digest and d.digest != d.usual_digest
     comms = next(s for s in vms["sim-vm-08"].services if s.name == "comms-gateway")
     assert comms.pods_pull_failed == 1 and comms.pods_pulled >= 1
@@ -81,7 +81,7 @@ def test_demo_api(tmp_path):
         assert ov["demo"] is True and len(ov["vms"]) == 10
         assert "services" not in ov["vms"][0]
         vm = api.get("/api/vms/sim-vm-04/sim-vm-04").json()
-        assert vm["fleet_versions"]["simulation/Deployment/physics-engine"] == "2.4.1"
+        assert vm["fleet_versions"]["auto-cu/Deployment/physics-engine"] == "2.4.1"
         assert len(api.get("/api/clusters/sim-vm-03/history").json()) >= 95  # 24 h of 15-min checks
         assert any(c["new_status"] == "evicted" for c in api.get("/api/clusters/sim-vm-03/changes").json())
         assert api.post("/api/refresh").json() == {"checked": 10}

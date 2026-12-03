@@ -33,6 +33,7 @@ from .models import ClusterSnapshot
 from .store import Store
 
 PROJECT = "simulation"
+NAMESPACE = "auto-cu"  # the project's namespace, as on the real VMs (the VM page shows it by default)
 PROJECT_VERSION = "2.4.1"
 REGISTRY = "registry.sim.local/simulation"
 K8S_VERSION = "v1.29.6+k3s1"
@@ -47,7 +48,7 @@ class Svc:
     mem_mi: int
     image: Optional[str] = None  # full image without tag; None -> project registry
     version: Optional[str] = None  # None -> project version
-    namespace: str = PROJECT
+    namespace: str = NAMESPACE
 
 
 SOFTWARE_VERSION = "1.2.0.3675723"  # automation-system-management: "Software Version" on the VM page
@@ -189,7 +190,7 @@ class _Builder:
 
     def labels(self, s: Svc, version: str) -> dict:
         lab = {"app.kubernetes.io/name": s.name, "app.kubernetes.io/version": version}
-        if s.namespace == PROJECT:
+        if s.namespace == NAMESPACE:
             lab["app.kubernetes.io/part-of"] = PROJECT
         return lab
 

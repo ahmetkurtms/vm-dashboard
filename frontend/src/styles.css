@@ -389,6 +389,19 @@ a.vm-card:hover { border-color: var(--hairline-strong); box-shadow: 0 3px 10px r
   background: var(--surface-2); border: 1px solid var(--hairline);
   border-radius: 5px; padding: 0 6px; margin-right: 8px; vertical-align: 2px;
 }
+.change-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-width: 0; }
+.change-name { overflow-wrap: anywhere; }
+.vm-tag {
+  display: inline-flex; align-items: center; gap: 5px; font-size: 14px; font-weight: 700; white-space: nowrap;
+  padding: 1px 9px; border-radius: 7px; color: var(--accent-ink); background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+}
+.change-row { width: 100%; text-align: left; font: inherit; color: inherit; background: none; border: none; padding-left: 8px; padding-right: 8px; }
+.list > li > .change-row { border-bottom: 1px solid var(--hairline); }
+.list > li:last-child > .change-row { border-bottom: none; }
+.change-row.clickable { cursor: pointer; }
+.change-row.clickable:hover { background: var(--surface-hover); }
+.change-row.clickable:hover .change-name { color: var(--accent-ink); }
 
 /* ---------- messages ---------- */
 .error-box, .note-box, .message {

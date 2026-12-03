@@ -18,8 +18,9 @@ Kubernetes desktop client. It reads ordinary kubeconfig files and runs a read-on
     every pod of that service inside, coloured by health. Evicted pods are purple with a dashed border.
     A box is flagged when its version differs from most VMs, or when its pods run different versions
     (for example a rollout that is stuck).
-  - **Warning events** from the last check window, and **recent changes** (for example "pod X
-    evicted at 14:15").
+  - **Warning events** from the last check window (a dropdown filters them by namespace), and **recent changes** (for example "pod X
+    evicted at 14:15"). Click a change to open that pod's details; on the main page, a change opens its VM (and
+    the pod, for a pod change).
   - Each service shows whether the VM **pulled the image** and the digest it pulled. The **Images** view
     (next to List and Cards) lists every service's image, pulled digest, pull status, and whether other VMs
     pulled the same build.
@@ -145,6 +146,7 @@ Copy `config.example.yaml` to `config.yaml`. Every setting is optional.
 | `pending_grace_minutes` | 5 | A pod Pending for longer than this is flagged |
 | `usage_warning_percent` | 90 | A VM above this CPU or memory % is flagged |
 | `recommendations_file` | `recommendations.yaml` | The advice shown under What to do |
+| `default_namespace` | `auto-cu` | The namespace the VM page's service list starts on. A VM without it starts on all namespaces |
 | `key_versions` | Software Version: `automation-system-management`, Language Pack Version: `static-content-server` | Versions shown at the top of each VM page: a label and the service (by name) whose version it is. Flagged in amber when most VMs run another version |
 
 The kubeconfig list is re-read on every check, so a new file in `kubeconfigs/` shows up at the next

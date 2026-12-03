@@ -7,11 +7,12 @@ import { Meter, MiniMeter } from "../components/Meter";
 import { StatusBadge, StatusIcon } from "../components/StatusBadge";
 import { usePersistent } from "../hooks";
 import { driftText, mostCommon, STATUS_LABEL, timeAgo, ver } from "../format";
-import type { Overview as OverviewData, Status, VMSummary } from "../types";
+import type { Change, Overview as OverviewData, Status, VMSummary } from "../types";
 import { defaultDir, needsAttention, SORT_LABEL, sortVMs, type SortDir, type SortKey } from "../vmSort";
 
-export const vmHref = (vm: { cluster_id: string; node: string | null }) =>
-  `#/vm/${encodeURIComponent(vm.cluster_id)}/${encodeURIComponent(vm.node ?? "_")}`;
+/** A VM's page; with `pod` ("namespace/name") the page opens with that pod's side panel. */
+export const vmHref = (vm: { cluster_id: string; node: string | null }, pod?: string) =>
+  `#/vm/${encodeURIComponent(vm.cluster_id)}/${encodeURIComponent(vm.node ?? "_")}${pod ? `?pod=${encodeURIComponent(pod)}` : ""}`;
 
 /** "all", "attention" or "vm:<status>" (a slice of the VM health chart). */
 type Filter = string;
@@ -435,6 +436,14 @@ export function OverviewPage({ overview, onAddVM }: Props) {
   const sliceFilter = filter.includes(":");
   const sliceLabel = `${STATUS_LABEL[filter.slice(3) as Status]} VMs`;
   const changeList = changes.data ?? [];
+  // A change opens its VM, and a pod change opens that pod on it. In a cluster of several VMs the change
+  // of a node opens that node's VM; any other change opens the cluster's first VM.
+  const changeLink = (c: Change) => {
+    const inCluster = vms.filter((v) => v.cluster_id === c.cluster_id);
+    const vm = (c.kind === "node" && inCluster.find((v) => v.node === c.name)) || inCluster[0];
+    if (!vm) return undefined;
+    return vmHref(vm, c.kind === "pod" ? c.name : undefined);
+  };
 
   return (
     <>
@@ -511,7 +520,7 @@ export function OverviewPage({ overview, onAddVM }: Props) {
           )}
         </div>
         {changes.error && <div className="error-box">{changes.error}</div>}
-        <ChangesList changes={allChanges ? changeList : changeList.slice(0, 6)} showCluster />
+        <ChangesList changes={allChanges ? changeList : changeList.slice(0, 6)} showCluster linkFor={changeLink} />
       </section>
     </>
   );

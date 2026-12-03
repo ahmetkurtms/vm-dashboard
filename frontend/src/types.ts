@@ -221,6 +221,7 @@ export interface VMDetail extends VMSummary {
 export interface Overview {
   demo: boolean;
   interval_minutes: number;
+  default_namespace: string; // the VM page's service list starts on this namespace when the VM has it
   last_run_at: string | null;
   next_run_at: string | null;
   running: boolean;

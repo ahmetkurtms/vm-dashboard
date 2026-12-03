@@ -1,9 +1,9 @@
 import { Container, LayoutGrid, Lightbulb, Rows3, Search, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api, usePolling } from "../api";
 import { Donut, type Slice } from "../components/Donut";
 import { ImagesTable } from "../components/ImagesTable";
-import { ChangesList, EventsList } from "../components/Lists";
+import { ChangesList, EventFilter, eventNamespace, EventsList } from "../components/Lists";
 import { NodeCard } from "../components/NodeCard";
 import { PodDrawer } from "../components/PodDrawer";
 import { adviceForPod, flatten, podForAdvice, vmAdvice, VMAdviceDrawer } from "../components/Recommendations";
@@ -17,18 +17,20 @@ import type { PodInfo, Recommendation, ServiceInfo, Status } from "../types";
 interface Props {
   clusterId: string;
   node: string;
+  openPod?: string | null; // "namespace/name" from the URL: open that pod's side panel
+  defaultNamespace: string; // shown first when this VM has it (config: default_namespace)
   intervalMinutes: number;
   refreshKey: number;
 }
 
 type SortMode = "problems" | "name";
 
-export function VMView({ clusterId, node, intervalMinutes, refreshKey }: Props) {
+export function VMView({ clusterId, node, openPod, defaultNamespace, intervalMinutes, refreshKey }: Props) {
   const detail = usePolling(() => api.vm(clusterId, node), 30_000, [clusterId, node, refreshKey]);
   const changes = usePolling(() => api.clusterChanges(clusterId), 30_000, [clusterId, refreshKey]);
   const [storedOnlyProblems, setOnlyProblems] = usePersistent<boolean>("onlyProblems", false);
   const onlyProblems = !!storedOnlyProblems; // older versions stored "1"/"0"
-  const [namespace, setNamespace] = useState("");
+  const [chosenNamespace, setNamespace] = useState<string | null>(null); // null: not chosen, use the default
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<SortMode>("problems");
   const [podStatus, setPodStatus] = useState<Status | null>(null);
@@ -36,10 +38,32 @@ export function VMView({ clusterId, node, intervalMinutes, refreshKey }: Props) 
   const view = storedView === "cards" || storedView === "images" ? storedView : "list";
   const [selected, setSelected] = useState<PodInfo | null>(null);
   const [vmAdviceOpen, setVmAdviceOpen] = useState(false);
+  const [eventFilter, setEventFilter] = useState(""); // "" = all, else one namespace (eventNamespace)
 
   // ignore the previous VM's data while switching
   const vm = detail.data && detail.data.cluster_id === clusterId && (detail.data.node ?? "_") === node ? detail.data : null;
+  const findPod = (id: string): PodInfo | undefined =>
+    vm?.services.flatMap((s) => s.pods).find((p) => `${p.namespace}/${p.name}` === id);
+
+  // A link such as a recent change opened this page for one pod: open its side panel once the data is here,
+  // then drop ?pod= from the address so closing the panel (or reloading) does not open it again.
+  const openedPod = useRef<string | null>(null);
+  useEffect(() => {
+    if (!openPod || !vm || openedPod.current === openPod) return;
+    openedPod.current = openPod;
+    const pod = findPod(openPod);
+    if (pod) setSelected(pod);
+    window.history.replaceState(null, "", `#/vm/${encodeURIComponent(clusterId)}/${encodeURIComponent(node)}`);
+  }, [openPod, vm, clusterId, node]);
+
   const namespaces = useMemo(() => [...new Set(vm?.services.map((x) => x.namespace) ?? [])].sort(), [vm]);
+  // "" = all namespaces. Until one is chosen: the default namespace if this VM has it, else all.
+  const namespace =
+    chosenNamespace !== null && (chosenNamespace === "" || namespaces.includes(chosenNamespace))
+      ? chosenNamespace
+      : namespaces.includes(defaultNamespace)
+        ? defaultNamespace
+        : "";
   // The namespace with the most services (the project) first; small system namespaces (kube-system...) last.
   const nsOrder = useMemo(() => {
     const n: Record<string, number> = {};
@@ -85,6 +109,9 @@ export function VMView({ clusterId, node, intervalMinutes, refreshKey }: Props) 
     : undefined;
   const selectedAdvice = selected ? adviceForPod(vm.recommendations, selected, selectedService?.id) : [];
   const vmRecs = vmAdvice(vm.recommendations);
+  // a namespace that no longer has events (next check, or another VM) falls back to all events
+  const eventFilterValue = eventFilter && vm.events.some((e) => eventNamespace(e) === eventFilter) ? eventFilter : "";
+  const shownEvents = eventFilterValue ? vm.events.filter((e) => eventNamespace(e) === eventFilterValue) : vm.events;
   // a service's "What to do" opens the side panel of a pod the advice is about
   const openAdvice = (s: ServiceInfo, advice: Recommendation) => {
     const pod = podForAdvice(s.pods, advice);
@@ -306,15 +333,20 @@ export function VMView({ clusterId, node, intervalMinutes, refreshKey }: Props) 
             <h2 className="panel-title">
               Warning events <span className="faint" style={{ fontWeight: 400 }}>· last {intervalMinutes} min</span>
             </h2>
+            {vm.events.length > 0 && <EventFilter events={vm.events} value={eventFilterValue} onChange={setEventFilter} />}
           </div>
-          <EventsList events={vm.events} windowMinutes={intervalMinutes} />
+          <EventsList events={shownEvents} windowMinutes={intervalMinutes} />
         </div>
         <div className="panel">
           <div className="panel-head">
             <h2 className="panel-title">Recent changes{vm.shared_cluster ? ` · cluster ${vm.cluster_name}` : ""}</h2>
           </div>
           <div className="list scroll">
-            <ChangesList changes={changes.data ?? []} />
+            <ChangesList
+              changes={changes.data ?? []}
+              canSelect={(ch) => ch.kind === "pod" && !!findPod(ch.name)}
+              onSelect={(ch) => setSelected(findPod(ch.name) ?? null)}
+            />
           </div>
         </div>
       </section>

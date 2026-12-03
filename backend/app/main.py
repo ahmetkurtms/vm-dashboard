@@ -153,6 +153,7 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
         return {
             "demo": demo,
             "interval_minutes": settings.interval_minutes,
+            "default_namespace": settings.default_namespace,
             "recommendations_error": catalog.get()[1],
             "last_run_at": monitor.last_run_at,
             "next_run_at": monitor.next_run_at,
