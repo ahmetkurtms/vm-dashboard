@@ -13,7 +13,7 @@ function conditionLabel(type: string, ok: boolean): string {
   return type;
 }
 
-export function NodeCard({ node, metricsAvailable }: { node: NodeInfo; metricsAvailable: boolean }) {
+export function NodeCard({ node, metricsAvailable, checkedAt }: { node: NodeInfo; metricsAvailable: boolean; checkedAt: string | null }) {
   return (
     <article className="panel">
       <header className="card-head">
@@ -24,7 +24,7 @@ export function NodeCard({ node, metricsAvailable }: { node: NodeInfo; metricsAv
           <div className="facts-row" style={{ marginTop: 3 }}>
             <span>{node.roles.length ? node.roles.join(", ") : "worker"}</span>
             <span>{node.internal_ip ?? "no IP"}</span>
-            <span>up {age(node.created_at)}</span>
+            <span>up {age(node.created_at, checkedAt)}</span>
           </div>
         </div>
         <StatusBadge status={node.status} />

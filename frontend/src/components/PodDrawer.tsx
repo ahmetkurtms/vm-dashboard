@@ -1,18 +1,20 @@
-import { Check, ChevronRight, Lightbulb, Minus, X } from "lucide-react";
+import { Check, Minus, X } from "lucide-react";
 import { useEffect } from "react";
 import { IMAGE_LABEL, IMAGE_TONE, age, bytes, clockTime, cores, ver } from "../format";
-import type { PodInfo, Recommendation, ServiceInfo } from "../types";
-import { RecDetails, SeverityIcon } from "./Recommendations";
+import type { PodInfo, ServiceInfo } from "../types";
+import { AdviceSection, type PodAdvice } from "./Recommendations";
 import { StatusBadge, StatusIcon } from "./StatusBadge";
 
 interface Props {
   pod: PodInfo;
   service: ServiceInfo | undefined;
-  recommendations: Recommendation[];
+  advice: PodAdvice[]; // root cause, the pod's own advice, then its service's
+  adviceError?: string | null; // recommendations.yaml could not be read
+  checkedAt: string | null; // the VM's last check: the age is measured then
   onClose: () => void;
 }
 
-export function PodDrawer({ pod, service, recommendations, onClose }: Props) {
+export function PodDrawer({ pod, service, advice, adviceError, checkedAt, onClose }: Props) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
@@ -61,7 +63,7 @@ export function PodDrawer({ pod, service, recommendations, onClose }: Props) {
           <dd>{pod.restarts}</dd>
           <dt>Age</dt>
           <dd>
-            {age(pod.created_at)} (created {clockTime(pod.created_at)})
+            {age(pod.created_at, checkedAt)} (created {clockTime(pod.created_at)})
           </dd>
           {pod.cpu_millicores != null && (
             <>
@@ -73,19 +75,7 @@ export function PodDrawer({ pod, service, recommendations, onClose }: Props) {
           )}
         </dl>
 
-        {recommendations.map((r) => (
-          <details className={`rec sev-${r.severity}`} key={r.key}>
-            <summary>
-              <ChevronRight size={16} className="chev" aria-hidden />
-              <Lightbulb size={16} className="recs-bulb" aria-hidden />
-              <SeverityIcon severity={r.severity} />
-              <span className="rec-title">What to do: {r.title}</span>
-            </summary>
-            <div className="rec-body">
-              <RecDetails rec={r} />
-            </div>
-          </details>
-        ))}
+        <AdviceSection items={advice} error={adviceError} />
 
         <h3 className="section-title">Image</h3>
         {pod.containers.filter((c) => !c.init).map((c) => (

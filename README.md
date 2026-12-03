@@ -18,22 +18,23 @@ Kubernetes desktop client. It reads ordinary kubeconfig files and runs a read-on
     every pod of that service inside, coloured by health. Evicted pods are purple with a dashed border.
     A box is flagged when its version differs from most VMs, or when its pods run different versions
     (for example a rollout that is stuck).
-  - **Warning events** from the last check window, and **recent changes** (for example "pod X
-    evicted at 14:15").
+  - **Warning events** from the last check window (a dropdown filters them by namespace), and **recent changes** (for example "pod X
+    evicted at 14:15"). Click a change to open that pod's details; on the main page, a change opens its VM (and
+    the pod, for a pod change).
   - Each service shows whether the VM **pulled the image** and the digest it pulled. The **Images** view
     (next to List and Cards) lists every service's image, pulled digest, pull status, and whether other VMs
     pulled the same build.
   - Click a pod for details: its version, image, pulled digest, pull status and policy, reason, message,
     containers and restarts.
-- **Recommended actions:** for an unhealthy VM, the app suggests what to do, with commands ready to paste
+- **What to do:** for each problem, the app suggests a fix, with commands ready to paste
   (see [Recommendations](#recommendations)).
 - **Settings page** (⚙ top right): theme, plus the `config.yaml` options as simple choices: check interval,
   history length, warning thresholds, timeouts, namespaces to hide and VM display names. Changes apply right
   away (no restart) and are written into `config.yaml`, keeping its comments. Kubeconfig paths and
   `extra_path` are shown but can only be changed in the file, because they decide which login programs run.
 - **Add VM:** add VMs from the app by uploading a kubeconfig file or pasting its text.
-- **History:** every check is kept in SQLite (`data/dashboard.db`) for 7 days, and a 24-hour
-  status strip appears on each VM page.
+- **History:** every check is kept in SQLite (`data/dashboard.db`) for 7 days; the recent changes lists come
+  from it.
 
 It runs locally and listens on `127.0.0.1` only. Kubeconfig contents never leave the backend.
 
@@ -144,7 +145,8 @@ Copy `config.example.yaml` to `config.yaml`. Every setting is optional.
 | `display_names` | – | Friendlier names, keyed by cluster id or context name. These override names set in the app |
 | `pending_grace_minutes` | 5 | A pod Pending for longer than this is flagged |
 | `usage_warning_percent` | 90 | A VM above this CPU or memory % is flagged |
-| `recommendations_file` | `recommendations.yaml` | The advice shown under Recommended actions |
+| `recommendations_file` | `recommendations.yaml` | The advice shown under What to do |
+| `default_namespace` | `auto-cu` | The namespace the VM page's service list starts on. A VM without it starts on all namespaces |
 | `key_versions` | Software Version: `automation-system-management`, Language Pack Version: `static-content-server` | Versions shown at the top of each VM page: a label and the service (by name) whose version it is. Flagged in amber when most VMs run another version |
 
 The kubeconfig list is re-read on every check, so a new file in `kubeconfigs/` shows up at the next
@@ -187,12 +189,15 @@ check. You still need to restart the app after changing `config.yaml`.
 ## Recommendations
 
 Each problem the app finds gets a suggestion: why it happens and what to do, with commands ready to paste.
-On the VM page they are under **Recommended actions**, collapsed until you click them. A pod's drawer shows the
-advice for that pod, and a service with advice has a **What to do** link (in the List and Cards views) that
-opens it. On the main page, a 💡 chip in a VM's Issues shows how many suggestions it has.
+The advice is in the side panel that opens when you click a pod, under **What to do**, collapsed until you click
+an item. A service with advice has a **What to do** link (in the List and Cards views) that opens the panel of
+a pod the advice is about. Advice about the VM itself (unreachable, node pressure, high CPU/memory, cordoned) is
+behind the **What to do** button under the VM's status. On the main page, a 💡 chip in a VM's Issues shows how
+many suggestions it has.
 
-**Root causes come first.** For example, DiskPressure evicts pods and blocks new ones from being scheduled,
-so it is shown once, with the evicted and unschedulable pods listed under it.
+**Root causes come first.** For example, DiskPressure evicts pods and blocks new ones from being scheduled, so
+an evicted pod's panel shows DiskPressure first (marked "Root cause"), then the advice about the pod itself.
+Advice about a whole service, such as running a different version than most VMs, is marked "Whole service".
 
 **Commands fit your setup:**
 - The VM's names are already filled in: `kubectl --kubeconfig "<file>" --context "<context>"`.

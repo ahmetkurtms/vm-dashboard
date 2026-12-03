@@ -37,9 +37,11 @@ export default function App() {
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
 
-  const match = hash.match(/^#\/vm\/([^/]+)\/([^/]+)$/);
+  // #/vm/<cluster>/<node>, optionally ?pod=<namespace/name> to open that pod's side panel
+  const match = hash.match(/^#\/vm\/([^/?]+)\/([^/?]+)(?:\?pod=(.+))?$/);
   const clusterId = match ? decodeURIComponent(match[1]) : null;
   const node = match ? decodeURIComponent(match[2]) : null;
+  const podParam = match?.[3] ? decodeURIComponent(match[3]) : null;
   const onSettings = hash === "#/settings";
   const o = overview.data;
   const activeKey = clusterId && node ? `${clusterId}/${node}` : null;
@@ -127,6 +129,8 @@ export default function App() {
           <VMView
             clusterId={clusterId}
             node={node}
+            openPod={podParam}
+            defaultNamespace={o?.default_namespace ?? ""}
             intervalMinutes={o?.interval_minutes ?? 15}
             refreshKey={refreshKey + (o?.last_run_at ? Date.parse(o.last_run_at) : 0)}
           />
