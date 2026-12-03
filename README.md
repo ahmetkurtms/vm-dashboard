@@ -67,7 +67,7 @@ It runs locally and listens on `127.0.0.1` only. Kubeconfig contents never leave
 ## Quick start (Windows)
 
 1. Double-click `start.bat`, or run it from a terminal. The first run creates the Python
-   environment and builds the UI.
+   environment and builds the UI. When a `git pull` changes the UI, the next start rebuilds it by itself.
 2. Open http://127.0.0.1:8000.
 3. Click **+ Add VM**. On **From Navify**, sign in, tick the VMs you want and click **Add**. Or, on the
    other tabs, upload a kubeconfig file or paste its text. The app saves each kubeconfig and checks those
@@ -86,7 +86,7 @@ adding VMs is turned off in demo mode.
 1. Install Python 3.10+ and Node.js if you don't have them: `brew install python node` (the `python3` that
    comes with macOS is usually too old).
 2. Double-click `start.command` in Finder, or run `./start.command` in Terminal. The first run creates the
-   Python environment and builds the UI. Stop the app with Ctrl+C or by closing the Terminal window.
+   Python environment and builds the UI, and later starts rebuild it when the UI changed. Stop the app with Ctrl+C or by closing the Terminal window.
 3. Open http://127.0.0.1:8000 and add VMs as above.
 
 For the demo, double-click `start-demo.command` (or run `./start.command --demo`). The same scripts work on Linux.
