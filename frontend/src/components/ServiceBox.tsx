@@ -17,7 +17,7 @@ function PodRow({ pod, serviceVersion, onClick }: { pod: PodInfo; serviceVersion
         title={[pod.name, `${STATUS_LABEL[pod.status]}: ${label}`, pod.message, `Version: ${ver(pod.version)}`, `Image: ${IMAGE_LABEL[pod.image_status]} ${pod.image_digest ?? ""}`].filter(Boolean).join("\n")}
       >
         <StatusIcon status={pod.status} />
-        <span className="pod-name ellipsis">{shortPodName(pod.name)}</span>
+        <span className="pod-name wrap">{shortPodName(pod.name)}</span>
         {otherVersion && <span className="pod-version">{ver(otherVersion)}</span>}
         {pod.restarts > 0 && <span className="pod-restarts">↻ {pod.restarts}</span>}
         <span className={`pod-state ${pod.status === "healthy" ? "" : `text-${pod.status}`}`}>{label}</span>

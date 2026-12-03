@@ -183,7 +183,7 @@ export function SettingsPage({ theme, setTheme, onSaved }: Props) {
               <div className="name-rows">
                 {view.clusters.map((c) => (
                   <label key={c.id} className="name-row">
-                    <span className="name-context ellipsis" title={c.context}>
+                    <span className="name-context wrap">
                       {c.context}
                     </span>
                     <input
