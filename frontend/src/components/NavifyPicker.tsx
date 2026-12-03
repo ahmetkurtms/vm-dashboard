@@ -102,7 +102,7 @@ export function NavifyPicker({ onAdded, onClose, onBusy }: Props) {
               type="password"
               value={token}
               onChange={(e) => setToken(e.target.value)}
-              placeholder="eyJ… (from the API's Swagger page: Authorize)"
+              placeholder="na-cpapi-… (Control Plane Console > Tokens > Create Token)"
               autoComplete="off"
               spellCheck={false}
             />
@@ -117,7 +117,7 @@ export function NavifyPicker({ onAdded, onClose, onBusy }: Props) {
               </button>
             )}
           </div>
-          <span className="faint small">Kept in this app's memory only, never saved. Tokens expire: paste a new one when it stops working.</span>
+          <span className="faint small">Kept in this app's memory only, never saved: paste it again after restarting the app.</span>
         </form>
       )}
     </div>

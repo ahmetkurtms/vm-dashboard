@@ -129,8 +129,8 @@ Signing in uses kubelogin, the same login as the VMs' kubeconfigs: the app runs
 `navify_oidc_client_id`). The first time, a browser window opens for you to log in. After that the saved
 login is reused, so kubectl and kubelogin must be installed (see [Requirements](#requirements)).
 
-If Navify refuses that token, click **Use a token instead** and paste a token from the Navify API's Swagger
-page (**Authorize**). A pasted token is kept in the app's memory only. It is never saved to disk, it is only
+If Navify refuses that token, click **Use a token instead** and paste a Control Plane API token
+(`na-cpapi-…`, from the Control Plane Console: **Tokens > Create Token**). A pasted token is kept in the app's memory only. It is never saved to disk, it is only
 sent to the Navify API, and it is forgotten when the app stops.
 
 Things to know about adding from the browser:

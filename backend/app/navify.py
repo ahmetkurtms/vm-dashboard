@@ -133,17 +133,27 @@ class Navify:
         url = self.settings.navify_api_url.rstrip("/") + path
         if query:
             url += "?" + urllib.parse.urlencode(query)
-        req = urllib.request.Request(url, headers={"Authorization": f"Bearer {self.token()}", "Accept": "*/*"})
+        # Navify's firewall answers 403 to urllib's default "Python-urllib/x.y" User-Agent.
+        req = urllib.request.Request(url, headers={"Authorization": f"Bearer {self.token()}", "Accept": "*/*",
+                                                   "User-Agent": "vm-dashboard"})
         try:
             with urllib.request.urlopen(req, timeout=timeout) as res:
                 return res.read().decode("utf-8", errors="replace")
         except urllib.error.HTTPError as e:
             if e.code in (401, 403):
                 how = "the pasted token" if self.using_pasted_token else "the token from signing in with kubelogin"
+                detail = ""
+                try:
+                    body = json.loads(e.read().decode("utf-8", errors="replace"))
+                    if isinstance(body, dict) and body.get("detail"):
+                        detail = f" Server: {body['detail']}"
+                except (ValueError, OSError):
+                    pass
                 raise NavifyError(
-                    f"Navify refused {how} ({e.code}). "
-                    + ("It may have expired: paste a new one." if self.using_pasted_token
-                       else "Paste a token from the Navify API's Swagger page (Authorize) instead."), 401)
+                    f"Navify refused {how} ({e.code})."
+                    + detail
+                    + (" It may have expired: paste a new one." if self.using_pasted_token
+                       else " Paste a Control Plane API token (Console > Tokens > Create Token) instead."), e.code)
             if e.code == 404:
                 raise NavifyError(f"Navify has no {path} (404).", 404)
             raise NavifyError(f"Navify answered {e.code} {e.reason} for {path}.")
