@@ -661,6 +661,30 @@ a.vm-card:hover { border-color: var(--hairline-strong); box-shadow: 0 3px 10px r
 .modal-foot { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
 .foot-note { margin-right: auto; }
 
+/* ---------- add from Navify ---------- */
+.navify-start { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 6px 0; }
+.navify-start p { margin: 0; }
+.navify-list {
+  display: flex; flex-direction: column; max-height: 360px; overflow-y: auto;
+  border: 1px solid var(--hairline); border-radius: 12px; background: var(--surface);
+}
+.navify-row {
+  display: flex; align-items: center; gap: 12px; padding: 10px 14px; cursor: pointer;
+  border-bottom: 1px solid var(--hairline); font-size: 15px;
+}
+.navify-row:last-child { border-bottom: none; }
+.navify-row:hover { background: var(--surface-2); }
+.navify-row input { accent-color: var(--accent); width: 17px; height: 17px; flex: none; }
+.navify-row.added { cursor: default; color: var(--ink-3); }
+.navify-row.added:hover { background: none; }
+.navify-all { position: sticky; top: 0; z-index: 1; background: var(--surface-2); font-weight: 700; color: var(--ink-2); }
+.navify-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.navify-empty { padding: 20px; text-align: center; }
+.navify-token { display: flex; flex-direction: column; align-items: flex-start; }
+.navify-token-form { display: flex; flex-direction: column; gap: 10px; width: 100%; }
+.navify-jobs { max-height: 360px; overflow-y: auto; }
+.navify-jobs .list-main { min-width: 0; flex: 1; }
+
 /* ---------- responsive ---------- */
 @media (max-width: 1200px) {
   .summary { grid-template-columns: minmax(0, 1fr); }

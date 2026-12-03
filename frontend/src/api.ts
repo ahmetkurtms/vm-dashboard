@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { AddKubeconfigResult, Change, EditableSettings, HistoryPoint, KubeconfigCheck, Overview, SettingsView, VMDetail } from "./types";
+import type { AddKubeconfigResult, Change, EditableSettings, HistoryPoint, KubeconfigCheck, NavifyEdges, Overview, SettingsView, VMDetail } from "./types";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init);
@@ -23,6 +23,10 @@ const json = (body: unknown): RequestInit => ({
 });
 
 export const api = {
+  // Navify: list the edges (signs in first if needed), use a pasted token, add one edge (slow)
+  navifyEdges: () => request<NavifyEdges>("/api/navify/edges", json({})),
+  navifyToken: (token: string | null) => request<{ pasted_token: boolean }>("/api/navify/token", json({ token })),
+  navifyAdd: (id: string, name: string) => request<AddKubeconfigResult>("/api/navify/add", json({ id, name })),
   overview: () => request<Overview>("/api/overview"),
   vm: (clusterId: string, node: string) =>
     request<VMDetail>(`/api/vms/${encodeURIComponent(clusterId)}/${encodeURIComponent(node)}`),

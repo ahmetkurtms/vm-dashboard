@@ -32,7 +32,7 @@ Kubernetes desktop client. It reads ordinary kubeconfig files and runs a read-on
   history length, warning thresholds, timeouts, namespaces to hide and VM display names. Changes apply right
   away (no restart) and are written into `config.yaml`, keeping its comments. Kubeconfig paths and
   `extra_path` are shown but can only be changed in the file, because they decide which login programs run.
-- **Add VM:** add VMs from the app by uploading a kubeconfig file or pasting its text.
+- **Add VM:** pick VMs from Navify's list of edge clusters, or upload or paste a kubeconfig.
 - **History:** every check is kept in SQLite (`data/dashboard.db`) for 7 days; the recent changes lists come
   from it.
 
@@ -69,8 +69,9 @@ It runs locally and listens on `127.0.0.1` only. Kubeconfig contents never leave
 1. Double-click `start.bat`, or run it from a terminal. The first run creates the Python
    environment and builds the UI.
 2. Open http://127.0.0.1:8000.
-3. Click **+ Add VM**, then upload the VM's kubeconfig file or paste its text. The app shows which VMs
-   the kubeconfig adds and how each one logs in, then saves it and checks those VMs right away.
+3. Click **+ Add VM**. On **From Navify**, sign in, tick the VMs you want and click **Add**. Or, on the
+   other tabs, upload a kubeconfig file or paste its text. The app saves each kubeconfig and checks those
+   VMs right away.
 
 The first check runs at startup. After that it runs every 15 minutes, or whenever you press
 **Check all VMs now** / **Check this VM now**.
@@ -96,13 +97,33 @@ project was downloaded as a ZIP), right-click it and choose **Open** once. If it
 
 ## Adding VMs
 
-- **From the app:** use **+ Add VM**. Each context in the kubeconfig becomes one VM. If the kubeconfig
-  has a single context, you can give the VM a display name.
+- **From Navify:** **+ Add VM › From Navify** lists the VMs (edge clusters) in Navify. See below.
+- **From a kubeconfig:** **+ Add VM › Upload file / Paste text**. Each context in the kubeconfig becomes one
+  VM. If the kubeconfig has a single context, you can give the VM a display name.
 - **By hand:** drop kubeconfig files into the `kubeconfigs/` folder. New files are picked up at the
   next check.
 
 Either way, the files stay on this computer in `kubeconfigs/`, which git ignores. To remove a VM,
 delete its file from that folder.
+
+### From Navify
+
+1. Click **Sign in and list VMs**. The app asks Navify (`GET /edges`) for its edge clusters and lists those
+   whose name contains `ch-vm-` or `tr-ist-` (`navify_name_filters`). VMs already on the dashboard are
+   marked *already added*.
+2. Tick the VMs to add (or **Select all**), then click **Add**. For each one the app downloads its
+   kubeconfig (`GET /edges/{id}/kubeconfig?m2m=false&wait=true`), saves it in `kubeconfigs/` under the VM's
+   name, and checks it. Navify builds each kubeconfig on request, so this can take a few minutes. Keep
+   the dialog open until it says Done. Up to 3 VMs are fetched at the same time.
+
+Signing in uses kubelogin, the same login as the VMs' kubeconfigs: the app runs
+`kubectl oidc-login get-token` with Navify's issuer and client id (`navify_oidc_issuer_url`,
+`navify_oidc_client_id`). The first time, a browser window opens for you to log in. After that the saved
+login is reused, so kubectl and kubelogin must be installed (see [Requirements](#requirements)).
+
+If Navify refuses that token, click **Use a token instead** and paste a token from the Navify API's Swagger
+page (**Authorize**). A pasted token is kept in the app's memory only. It is never saved to disk, it is only
+sent to the Navify API, and it is forgotten when the app stops.
 
 Things to know about adding from the browser:
 
@@ -145,6 +166,10 @@ Copy `config.example.yaml` to `config.yaml`. Every setting is optional.
 | `display_names` | – | Friendlier names, keyed by cluster id or context name. These override names set in the app |
 | `pending_grace_minutes` | 5 | A pod Pending for longer than this is flagged |
 | `usage_warning_percent` | 90 | A VM above this CPU or memory % is flagged |
+| `navify_api_url` | `https://api.eu1-dev.anywhere.navify.com` | The Navify API used by **+ Add VM › From Navify** |
+| `navify_oidc_issuer_url`, `navify_oidc_client_id` | `…/auth`, `edge-k8s-api` | The login used to sign in to that API (through kubelogin) |
+| `navify_name_filters` | `ch-vm-`, `tr-ist-` | Only Navify edges whose name contains one of these are listed |
+| `navify_timeout_seconds` | 600 | How long to wait for Navify to build one kubeconfig |
 | `recommendations_file` | `recommendations.yaml` | The advice shown under What to do |
 | `default_namespace` | `auto-cu` | The namespace the VM page's service list starts on. A VM without it starts on all namespaces |
 | `key_versions` | Software Version: `automation-system-management`, Language Pack Version: `static-content-server` | Versions shown at the top of each VM page: a label and the service (by name) whose version it is. Flagged in amber when most VMs run another version |
@@ -243,3 +268,4 @@ cd frontend && npm run dev     # UI with hot reload on :5173, proxies /api to th
 | `backend/app/store.py` | SQLite history and the change log |
 | `backend/app/scheduler.py` | The 15-minute job |
 | `backend/app/main.py` | The API, which also serves `frontend/dist` |
+| `backend/app/navify.py` | Lists Navify edges and downloads their kubeconfigs (+ Add VM › From Navify) |

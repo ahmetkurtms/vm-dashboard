@@ -51,3 +51,13 @@ default_namespace: auto-cu
 key_versions:
   Software Version: automation-system-management
   Language Pack Version: static-content-server
+
+# + Add VM > From Navify: the Navify API, the login used to sign in to it (through kubectl oidc-login),
+# which edge clusters are listed (name contains one of the filters), and how long to wait for a kubeconfig.
+navify_api_url: https://api.eu1-dev.anywhere.navify.com
+navify_oidc_issuer_url: https://api.eu1-dev.anywhere.navify.com/auth
+navify_oidc_client_id: edge-k8s-api
+navify_name_filters:
+  - ch-vm-
+  - tr-ist-
+navify_timeout_seconds: 600
