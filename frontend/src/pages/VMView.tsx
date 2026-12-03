@@ -151,13 +151,9 @@ export function VMView({ clusterId, node, intervalMinutes, refreshKey }: Props) 
         </div>
       )}
 
-      <RecommendationsPanel recommendations={vm.recommendations} error={vm.recommendations_error} />
-
-      <HistoryStrip points={history.data ?? []} />
-
+      {/* Pods chart top left, the node on the right: the two things to see first */}
       {vm.node_info && (
         <section className="vm-top">
-          <NodeCard node={vm.node_info} metricsAvailable={vm.metrics_available} />
           <article className="panel">
             <header className="card-head">
               <h3 className="panel-title">
@@ -174,8 +170,7 @@ export function VMView({ clusterId, node, intervalMinutes, refreshKey }: Props) 
                 unit={["pod", "pods"]}
                 selected={podStatus}
                 onSelect={(k) => setPodStatus(k as Status | null)}
-                size={170}
-                big
+                size={136}
               />
             </div>
             {vm.version_drift.length > 0 ? (
@@ -200,8 +195,13 @@ export function VMView({ clusterId, node, intervalMinutes, refreshKey }: Props) 
               <div className="small faint">All services run the same versions and image builds as the other VMs.</div>
             )}
           </article>
+          <NodeCard node={vm.node_info} metricsAvailable={vm.metrics_available} />
         </section>
       )}
+
+      <RecommendationsPanel recommendations={vm.recommendations} error={vm.recommendations_error} />
+
+      <HistoryStrip points={history.data ?? []} />
 
       {vm.reachable && (
         <section style={{ display: "flex", flexDirection: "column", gap: 12 }}>

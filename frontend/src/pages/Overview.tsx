@@ -1,4 +1,4 @@
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronDown, ChevronUp, ChevronsUpDown, Cpu, GitCompareArrows, Layers, LayoutGrid, Lightbulb, MemoryStick, Plus, Rows3, Search, X } from "lucide-react";
+import { ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronDown, ChevronUp, ChevronsUpDown, LayoutGrid, Lightbulb, Plus, Rows3, Search, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { api, usePolling } from "../api";
 import { Donut, type Slice } from "../components/Donut";
@@ -52,7 +52,7 @@ function AdviceLine({ vm }: { vm: VMSummary }) {
   return (
     <div className={`card-advice sev-${vm.advice_severity ?? "info"}`} title={vm.advice}>
       <Lightbulb size={16} aria-hidden />
-      <span className="ellipsis">{vm.advice}</span>
+      <span className="wrap">{vm.advice}</span>
       {vm.advice_count > 1 && <span className="faint">+{vm.advice_count - 1}</span>}
     </div>
   );
@@ -62,7 +62,7 @@ function IssueChips({ vm, max = 4, compact = false }: { vm: VMSummary; max?: num
   if (!vm.reachable || !vm.node) {
     return (
       <span className="issues">
-        <span className={`text-${vm.status} clamp`} style={{ fontWeight: 600 }} title={vm.error ?? vm.reason ?? ""}>
+        <span className={`text-${vm.status} clamp`} style={{ fontWeight: 500 }} title={vm.error ?? vm.reason ?? ""}>
           {vm.reason}
         </span>
         {!compact && <AdviceChip vm={vm} />}
@@ -129,15 +129,15 @@ function VersionTag({ version, fleetVersion }: { version: string; fleetVersion: 
 
 // Fixed widths (table-layout: fixed) so columns never jump while searching or filtering; Name and Issues share the rest.
 const COLUMNS: { key: SortKey | null; label: string; className?: string; width?: number | string }[] = [
-  { key: "name", label: "Name", width: "16%" },
-  { key: "status", label: "Status", width: 160 },
-  { key: "cpu", label: "CPU", width: 150 },
-  { key: "memory", label: "Memory", width: 150 },
-  { key: null, label: "Version", width: 140 },
-  { key: "services", label: "Services", className: "num", width: 110 },
-  { key: "pods", label: "Pods", className: "num", width: 85 },
+  { key: "name", label: "Name", width: "15%" },
+  { key: "status", label: "Status", width: 145 },
+  { key: "cpu", label: "CPU", width: 125 },
+  { key: "memory", label: "Memory", width: 125 },
+  { key: null, label: "Version", width: 125 },
+  { key: "services", label: "Services", className: "num", width: 100 },
+  { key: "pods", label: "Pods", className: "num", width: 72 },
   { key: "issues", label: "Issues" },
-  { key: "checked", label: "Checked", width: 120 },
+  { key: "checked", label: "Checked", width: 108 },
 ];
 
 function SortHeader({ col, sort, dir, onSort }: { col: (typeof COLUMNS)[number]; sort: SortKey; dir: SortDir; onSort: (k: SortKey) => void }) {
@@ -177,10 +177,11 @@ function VMTable({ vms, sort, dir, onSort, fleetVersion }: { vms: VMSummary[]; s
             return (
               <tr key={vm.key} onClick={() => (window.location.hash = vmHref(vm))}>
                 <td>
-                  <a href={vmHref(vm)} className="vm-name ellipsis" title={vm.name} onClick={(e) => e.stopPropagation()}>
+                  {/* one line per VM: name, then its node / IP; long names wrap instead of being cut off */}
+                  <a href={vmHref(vm)} className="vm-name" onClick={(e) => e.stopPropagation()}>
                     {vm.name}
                   </a>
-                  {sub && <span className="vm-sub ellipsis" title={sub}>{sub}</span>}
+                  {sub && <span className="vm-ip">{sub}</span>}
                 </td>
                 <td>
                   <StatusBadge status={vm.status} title={vm.reason ?? undefined} />
@@ -218,7 +219,7 @@ function VMCard({ vm, fleetVersion }: { vm: VMSummary; fleetVersion: string | nu
           <h3 className="card-title" title={vm.name}>
             {vm.name}
           </h3>
-          <div className="card-sub ellipsis" title={sub}>
+          <div className="card-sub wrap">
             {sub || " "}
           </div>
         </div>
@@ -278,7 +279,8 @@ function VMCard({ vm, fleetVersion }: { vm: VMSummary; fleetVersion: string | nu
 
 /* ---------------------------------------------------------------- summary */
 
-function Summary({ vms, filter, setFilter, fleetVersion }: { vms: VMSummary[]; filter: Filter; setFilter: (f: Filter) => void; fleetVersion: string | null }) {
+/** VM health in one short strip: a small donut, then one clickable tile per status. */
+function Summary({ vms, filter, setFilter }: { vms: VMSummary[]; filter: Filter; setFilter: (f: Filter) => void }) {
   const by = (s: Status) => vms.filter((v) => v.status === s).length;
   const vmSlices: Slice[] = (["healthy", "warning", "unhealthy", "unreachable", "pending"] as Status[]).map((s) => ({
     key: `vm:${s}`,
@@ -287,95 +289,19 @@ function Summary({ vms, filter, setFilter, fleetVersion }: { vms: VMSummary[]; f
     status: s,
   }));
 
-  const sum = (f: (v: VMSummary) => number) => vms.reduce((n, v) => n + f(v), 0);
-
-  const reachable = vms.filter((v) => v.reachable && v.node);
-  const services = sum((v) => v.counts.services);
-  const svcBad = sum((v) => v.counts.services_unhealthy);
-  const svcWarn = sum((v) => v.counts.services_warning);
-  const drifting = vms.filter((v) => v.version_drift.length > 0).length;
-  const withMetrics = reachable.filter((v) => v.metrics_available);
-  const top = (f: (v: VMSummary) => number | null) =>
-    withMetrics.reduce<VMSummary | null>((best, v) => ((f(v) ?? -1) > (best ? f(best) ?? -1 : -1) ? v : best), null);
-  const topCpu = top((v) => v.cpu_percent);
-  const topMem = top((v) => v.memory_percent);
-
   return (
-    <section className="summary">
-      <div className="panel">
-        <div className="panel-head">
-          <h2 className="panel-title">VM health</h2>
-        </div>
-        <Donut
-          big
-          size={230}
-          slices={vmSlices}
-          centerLabel={vms.length === 1 ? "VM" : "VMs"}
-          unit={["VM", "VMs"]}
-          selected={filter.startsWith("vm:") ? filter : null}
-          onSelect={(k) => setFilter(k ?? "all")}
-          hideZero={["vm:pending"]}
-        />
-      </div>
-      <div className="panel">
-        <div className="panel-head">
-          <h2 className="panel-title">At a glance</h2>
-        </div>
-        <div className="kpis">
-          <div className="kpi">
-            <div className="kpi-label">
-              <Layers size={16} aria-hidden /> Services
-            </div>
-            <div className="kpi-value">{services}</div>
-            <div className="kpi-sub">
-              {svcBad || svcWarn ? (
-                <>
-                  {svcBad > 0 && <span className="text-unhealthy">{svcBad} unhealthy</span>}
-                  {svcBad > 0 && svcWarn > 0 && " · "}
-                  {svcWarn > 0 && <span className="text-warning">{svcWarn} degraded</span>}
-                </>
-              ) : (
-                "all running"
-              )}
-            </div>
-          </div>
-          <div className="kpi">
-            <div className="kpi-label">
-              <GitCompareArrows size={16} aria-hidden /> Main version
-            </div>
-            <div className="kpi-value">
-              <span className="version-tag big">{ver(fleetVersion)}</span>
-            </div>
-            <div className="kpi-sub">
-              {drifting ? (
-                <button type="button" className="btn link small" onClick={() => setFilter("attention")} title="Show VMs that need attention">
-                  {drifting} VM{drifting > 1 ? "s" : ""} with differing services
-                </button>
-              ) : (
-                "same services on every VM"
-              )}
-            </div>
-          </div>
-          <div className="kpi">
-            <div className="kpi-label">
-              <Cpu size={16} aria-hidden /> Highest CPU
-            </div>
-            <div className="kpi-value">{topCpu?.cpu_percent != null ? `${Math.round(topCpu.cpu_percent)}%` : "n/a"}</div>
-            <div className="kpi-sub ellipsis" title={topCpu?.name}>
-              {topCpu ? <a href={vmHref(topCpu)}>{topCpu.name}</a> : "no metrics"}
-            </div>
-          </div>
-          <div className="kpi">
-            <div className="kpi-label">
-              <MemoryStick size={16} aria-hidden /> Highest memory
-            </div>
-            <div className="kpi-value">{topMem?.memory_percent != null ? `${Math.round(topMem.memory_percent)}%` : "n/a"}</div>
-            <div className="kpi-sub ellipsis" title={topMem?.name}>
-              {topMem ? <a href={vmHref(topMem)}>{topMem.name}</a> : "no metrics"}
-            </div>
-          </div>
-        </div>
-      </div>
+    <section className="panel health-strip">
+      <h2 className="panel-title">VM health</h2>
+      <Donut
+        row
+        size={116}
+        slices={vmSlices}
+        centerLabel={vms.length === 1 ? "VM" : "VMs"}
+        unit={["VM", "VMs"]}
+        selected={filter.startsWith("vm:") ? filter : null}
+        onSelect={(k) => setFilter(k ?? "all")}
+        hideZero={["vm:pending"]}
+      />
     </section>
   );
 }
@@ -438,7 +364,7 @@ export function OverviewPage({ overview, onAddVM }: Props) {
 
   return (
     <>
-      <Summary vms={vms} filter={filter} setFilter={setFilter} fleetVersion={fleetVersion} />
+      <Summary vms={vms} filter={filter} setFilter={setFilter} />
 
       <section style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         <div className="section-bar">

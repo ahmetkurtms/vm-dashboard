@@ -11,6 +11,11 @@ interface Props {
 }
 
 /** One row per service: which image it should run, which build the VM pulled, and whether that matches the fleet. */
+/** Lets a long image reference break after "/", ":" or "@" instead of in the middle of a word. */
+function breakable(text: string): ReactNode[] {
+  return text.split(/(?<=[/:@])/).flatMap((part, i) => (i ? [<wbr key={i} />, part] : [part]));
+}
+
 export function ImagesTable({ services, fleetVersions, fleetDigests, onPodClick }: Props) {
   return (
     <div className="panel table-wrap" style={{ padding: 0 }}>
@@ -45,7 +50,7 @@ export function ImagesTable({ services, fleetVersions, fleetDigests, onPodClick 
                 title={firstProblem ? "Open a pod of this service" : undefined}
               >
                 <td>
-                  <strong className="ellipsis" style={{ display: "block" }} title={s.name}>
+                  <strong className="wrap" style={{ display: "block" }}>
                     {s.name}
                   </strong>
                   <span className="svc-sub">{s.namespace}</span>
@@ -56,7 +61,9 @@ export function ImagesTable({ services, fleetVersions, fleetDigests, onPodClick 
                     <div className="small text-warning">pods on {s.pod_versions.map(ver).join(", ")}</div>
                   )}
                 </td>
-                <td className="small mono muted">{s.images.join("\n") || "—"}</td>
+                <td className="small muted">
+                  {s.images.length ? s.images.map((i) => <div key={i}>{breakable(i)}</div>) : "—"}
+                </td>
                 <td className="small" title={s.image_digests.join("\n")}>
                   {s.image_digests.length === 0 ? (
                     <span className="faint">not pulled</span>
