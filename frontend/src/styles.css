@@ -297,12 +297,18 @@ button.chip:hover { background: var(--surface-hover); }
 /* ---------- VM table ---------- */
 .table-wrap { overflow-x: auto; }
 /* fixed layout: columns keep their width while the rows change (search, filters) */
-.vm-table { width: 100%; border-collapse: collapse; font-size: 14px; table-layout: fixed; min-width: 1060px; }
+.vm-table { width: 100%; border-collapse: collapse; font-size: 14px; table-layout: fixed; min-width: 1240px; }
 .vm-table th {
   text-align: left; font-weight: 600; font-size: 13px; color: var(--ink-2); white-space: nowrap;
   padding: 9px 14px; border-bottom: 1px solid var(--hairline); background: var(--surface-2);
 }
 .vm-table th.num { text-align: right; }
+/* the middle columns (status, usage, versions, counts) sit centred under their headers */
+.vm-table th.mid, .vm-table td.mid { text-align: center; }
+.vm-table th.mid { white-space: normal; } /* a long version label wraps rather than spill into the next column */
+.vm-table td.mid .mini-meter { justify-content: center; }
+.vm-table td.mid .mini-meter .bar { flex: 0 1 64px; }
+.vm-table td.mid .mini-meter .pct { width: 40px; }
 .vm-table th:first-child { border-top-left-radius: var(--radius); }
 .vm-table th:last-child { border-top-right-radius: var(--radius); }
 .vm-table th button {
@@ -364,6 +370,13 @@ button.chip:hover { background: var(--surface-hover); }
 .list-main strong { font-weight: 600; }
 .list-main .small { font-size: 13px; margin-top: 2px; font-weight: 400; }
 .list-row time { flex: none; white-space: nowrap; font-size: 13px; font-weight: 400; }
+.list-row > .event-normal { color: var(--accent-ink); }
+.list-row time.event-age { color: var(--ink-3); font-variant-numeric: tabular-nums; min-width: 4.5em; text-align: right; }
+/* the event's type in front of its reason; plain coloured text, like the other statuses */
+.event-type { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; margin-right: 2px; }
+.event-type.normal { color: var(--accent-ink); }
+.event-type.warning { color: var(--warning-ink); }
+.event-type.critical { color: var(--unhealthy-ink); }
 .kind-tag {
   display: inline-block; font-size: 12px; font-weight: 600; color: var(--ink-3); text-transform: uppercase; letter-spacing: 0.04em;
   margin-right: 8px; vertical-align: 1px;

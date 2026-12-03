@@ -41,11 +41,14 @@ pending_grace_minutes: 5
 # A node is flagged when its CPU or memory usage is above this percentage.
 usage_warning_percent: 90
 
+# A VM with this many evicted pods or more is Unhealthy (fewer only show as an issue).
+evicted_unhealthy_count: 10
+
 # The advice shown under "What to do" (in a pod's side panel). Edit that file to add your own fixes (no restart needed).
 recommendations_file: recommendations.yaml
 
 # The namespace the VM page's service list starts on (your project's). A VM without it shows all namespaces.
-default_namespace: auto-cu
+default_namespace: team-autocu
 
 # Versions shown at the top of each VM page: label -> the service whose version it is (matched by name).
 key_versions:

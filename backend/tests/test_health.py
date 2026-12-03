@@ -1,6 +1,6 @@
 from app.health import classify_node, classify_pod, cpu_millicores, parse_quantity
 
-from .factories import NOW, container, node, pod
+from .factories import NOW, container, node, pod, ts
 
 
 def classify(p, **kw):
@@ -125,3 +125,26 @@ def test_high_usage_from_metrics_is_warning():
 def test_cordoned_node_is_noted():
     n = classify_node(node(unschedulable=True))
     assert n.status == "healthy" and n.reason == "Cordoned"
+
+
+def test_events_of_every_type_are_kept():
+    from app.collector import _events
+    raw = [
+        {"type": "Normal", "reason": "Pulled", "message": "Container image already present",
+         "firstTimestamp": ts(50), "lastTimestamp": ts(5), "count": 3,
+         "involvedObject": {"kind": "Pod", "name": "web-1", "namespace": "shop"}, "metadata": {"namespace": "shop"}},
+        {"type": "Warning", "reason": "BackOff", "message": "Back-off restarting failed container",
+         "lastTimestamp": ts(1), "involvedObject": {"kind": "Pod", "name": "web-2", "namespace": "shop"}},
+        {"type": "Warning", "reason": "Unhealthy", "message": "Readiness probe failed",
+         "lastTimestamp": ts(90), "involvedObject": {"kind": "Pod", "name": "web-3", "namespace": "shop"}},
+    ]
+    events = _events(raw, NOW)
+    # no time window: an event 90 min old is kept; newest first
+    assert [(e.reason, e.type, e.critical) for e in events] == [
+        ("BackOff", "Warning", True), ("Pulled", "Normal", False), ("Unhealthy", "Warning", False)]
+    # node events: Kubernetes files them under "default", but a node has no namespace
+    [ev] = _events([{"type": "Warning", "reason": "NodeNotReady", "lastTimestamp": ts(2),
+                     "involvedObject": {"kind": "Node", "name": "vm1"}, "metadata": {"namespace": "default"}}], NOW)
+    assert ev.namespace is None and ev.critical
+    pulled = events[1]
+    assert pulled.count == 3 and pulled.first_seen == ts(50)[:19] + "+00:00" and pulled.last_seen < NOW.isoformat()

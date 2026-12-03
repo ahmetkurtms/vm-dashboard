@@ -108,13 +108,16 @@ class NodeInfo(BaseModel):
     pod_count: int = 0
 
 
-class WarningEvent(BaseModel):
+class KubeEvent(BaseModel):
+    type: Literal["Normal", "Warning"] = "Warning"  # older stored checks only kept warnings
+    critical: bool = False  # a Warning whose reason means something broke (see collector.CRITICAL_EVENT_REASONS)
     namespace: Optional[str] = None
     object_kind: Optional[str] = None
     object_name: Optional[str] = None
     reason: Optional[str] = None
     message: Optional[str] = None
     count: int = 1
+    first_seen: Optional[str] = None
     last_seen: Optional[str] = None
 
 
@@ -149,7 +152,8 @@ class ClusterSnapshot(BaseModel):
     counts: Counts = Field(default_factory=Counts)
     nodes: list[NodeInfo] = Field(default_factory=list)
     services: list[ServiceInfo] = Field(default_factory=list)
-    events: list[WarningEvent] = Field(default_factory=list)
+    events: list[KubeEvent] = Field(default_factory=list)
+    namespaces: list[str] = Field(default_factory=list)  # every namespace of the cluster (minus excluded ones)
 
 
 class Change(BaseModel):

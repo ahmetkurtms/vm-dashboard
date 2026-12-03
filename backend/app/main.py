@@ -54,6 +54,7 @@ class SettingsIn(BaseModel):
     auth_plugin_timeout_seconds: Optional[float] = Field(None, gt=0, le=3600)
     pending_grace_minutes: Optional[float] = Field(None, ge=0, le=1440)
     usage_warning_percent: Optional[float] = Field(None, gt=0, le=100)
+    evicted_unhealthy_count: Optional[int] = Field(None, ge=1, le=1000)
     max_parallel_clusters: Optional[int] = Field(None, ge=1, le=64)
     exclude_namespaces: Optional[list[str]] = Field(None, max_length=500)
     display_names: Optional[dict[str, str]] = None  # cluster id -> name; "" resets to the default name
@@ -63,7 +64,7 @@ EDITABLE = list(SettingsIn.model_fields)
 
 
 # Fields of a VM detail that the overview does not need.
-DETAIL_ONLY = {"services", "events", "node_info", "fleet_versions", "fleet_digests", "recommendations",
+DETAIL_ONLY = {"services", "events", "namespaces", "node_info", "fleet_versions", "fleet_digests", "recommendations",
                "recommendations_error", "partial_errors", "duration_ms", "shared_cluster"}
 
 
@@ -144,7 +145,7 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
     def all_vms() -> list[VMDetail]:
         details: list[VMDetail] = []
         for ref in monitor.clusters:
-            details.extend(vms_of(latest(ref), detail=True))  # type: ignore[arg-type]
+            details.extend(vms_of(latest(ref), detail=True, evicted_limit=settings.evicted_unhealthy_count))  # type: ignore[arg-type]
         fleet = fleet_versions(details)
         digests = fleet_digests(details, fleet)
         for vm in details:
@@ -165,6 +166,7 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
             "demo": demo,
             "interval_minutes": settings.interval_minutes,
             "default_namespace": settings.default_namespace,
+            "evicted_unhealthy_count": settings.evicted_unhealthy_count,
             "recommendations_error": catalog.get()[1],
             "last_run_at": monitor.last_run_at,
             "next_run_at": monitor.next_run_at,
@@ -296,7 +298,7 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
         monitor.rediscover()
         added = [c for c in monitor.clusters if Path(c.kubeconfig).resolve() == path.resolve()]
         snaps = monitor.run_refs(added)
-        vms = [vm for snap in snaps for vm in vms_of(snap)]
+        vms = [vm for snap in snaps for vm in vms_of(snap, evicted_limit=settings.evicted_unhealthy_count)]
         return {
             "file": path.name,
             "vms": [{"key": v.key, "cluster_id": v.cluster_id, "node": v.node, "name": v.name, "status": v.status,
@@ -351,7 +353,7 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
             monitor.rediscover()
             added = [c for c in monitor.clusters if Path(c.kubeconfig).resolve() == path.resolve()]
         snaps = monitor.run_refs(added)
-        vms = [vm for snap in snaps for vm in vms_of(snap)]
+        vms = [vm for snap in snaps for vm in vms_of(snap, evicted_limit=settings.evicted_unhealthy_count)]
         return {
             "file": path.name,
             "vms": [{"key": v.key, "cluster_id": v.cluster_id, "node": v.node, "name": v.name, "status": v.status,

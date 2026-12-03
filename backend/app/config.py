@@ -26,6 +26,8 @@ class Settings(BaseModel):
     display_names: dict[str, str] = Field(default_factory=dict)
     pending_grace_minutes: float = 5
     usage_warning_percent: float = 90
+    # A VM with this many evicted pods or more is Unhealthy (fewer only show as an issue).
+    evicted_unhealthy_count: int = Field(10, ge=1)
     # Folders added to PATH so kubeconfig exec auth plugins (kubectl + kubelogin, aws, gke-gcloud-auth-plugin...)
     # can be found when they are not already on PATH.
     extra_path: list[str] = Field(default_factory=list)
@@ -45,7 +47,7 @@ class Settings(BaseModel):
     # Navify builds a kubeconfig on request, which takes a while.
     navify_timeout_seconds: float = Field(600, gt=0)
     # The namespace the VM page's service list shows first (the project's). VMs without it show all namespaces.
-    default_namespace: str = "auto-cu"
+    default_namespace: str = "team-autocu"
     # Versions shown at the top of each VM page: label -> name of the service whose version it is.
     key_versions: dict[str, str] = Field(default_factory=lambda: {
         "Software Version": "automation-system-management",
