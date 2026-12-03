@@ -88,13 +88,18 @@ def _services_on(snap: ClusterSnapshot, node: str) -> list[ServiceInfo]:
     for s in snap.services:
         scheduled = [p for p in s.pods if p.node]
         mine = [p for p in s.pods if p.node == node or p.node is None]
-        if not scheduled:  # nothing running anywhere: show it on every VM of the cluster
-            out.append(s)
+        if not scheduled:
+            # It wants pods but none could be placed (e.g. stuck Pending): a problem of every VM of the cluster.
+            # A workload that asks for no pods (scaled to 0) runs on no VM, so it is listed on none.
+            if not s.not_running:
+                out.append(s)
         elif any(p.node == node for p in mine):
             c = s.model_copy(deep=True)
             c.pods = mine
             c.desired = c.ready = None  # replica counts are cluster-wide, not per VM
-            out.append(classify_service(c))
+            classify_service(c)
+            c.not_running = s.not_running  # needs the cluster-wide replica count cleared above
+            out.append(c)
     return out
 
 
@@ -115,7 +120,7 @@ def _counts(services: list[ServiceInfo], node: Optional[NodeInfo], events: list[
         nodes=1 if node else 0,
         nodes_unhealthy=int(bool(node and node.status == "unhealthy")),
         nodes_warning=int(bool(node and node.status == "warning")),
-        services=len(services),
+        services=sum(not s.not_running for s in services),  # scaled-to-0 workloads run nothing here
         services_unhealthy=sum(s.status == "unhealthy" for s in services),
         services_warning=sum(s.status == "warning" for s in services),
         pods=len(pods),

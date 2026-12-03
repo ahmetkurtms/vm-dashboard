@@ -4,26 +4,30 @@ A small web app that shows the health of the VMs and Kubernetes clusters we run,
 Kubernetes desktop client. It reads ordinary kubeconfig files and runs a read-only check every
 15 minutes.
 
-- **Main page:** pie charts of VM health and of pod status across all VMs (click a slice to filter), then
-  every VM as a sortable table or as cards: status, CPU/memory, the project version it runs, services, pods
-  and its issues (unhealthy/degraded services, **evicted** pods, node pressure). A VM is flagged when it runs a
-  service at a different version from most other VMs; when there is no majority (for example 2 VMs on 2
-  versions) nothing is flagged, since no VM is the odd one out. A sidebar lists all VMs, worst first, and the
-  app follows the system light/dark theme or one you pick.
+- **Main page:** VM health in one strip (click a status to filter), then every VM in a sortable table:
+  status, CPU/memory, the project version it runs, services, pods and its issues (unhealthy/degraded services,
+  **evicted** pods, node pressure). A VM is flagged when it runs a service at a different version from most
+  other VMs; when there is no majority (for example 2 VMs on 2 versions) nothing is flagged, since no VM is the
+  odd one out. The app follows the system light/dark theme or one you pick.
+- **Scaled to 0:** a workload that still exists but asks for no pods (`kubectl scale --replicas=0`, or a
+  DaemonSet that fits no node) runs nothing. It is listed last on the VM page, greyed out as *Scaled to 0*
+  rather than *Healthy*, and is not counted among the VM's services. In a cluster of several VMs it is listed
+  on none of them, since it runs on none.
 - **VM page:**
   - **Software Version** and **Language Pack Version** at the top: the versions of `automation-system-management`
     and `static-content-server` on that VM (set by `key_versions`), in amber when most VMs run another one.
   - **The VM:** its conditions (Ready, memory/disk/PID pressure) and CPU/memory usage.
-  - **Services:** one box per Deployment, StatefulSet, DaemonSet or CronJob, showing its **version**, with
-    every pod of that service inside, coloured by health. Evicted pods are purple with a dashed border.
-    A box is flagged when its version differs from most VMs, or when its pods run different versions
-    (for example a rollout that is stuck).
+  - **Services:** one row per Deployment, StatefulSet, DaemonSet or CronJob, with the columns OpenLens shows
+    for pods: its status in Kubernetes words (*Running*, *Pending*, *CrashLoopBackOff*, *Completed*...), its
+    **version**, ready replicas, one square per **container** (grouped by pod; an evicted pod is a dashed
+    purple square), restarts and age. Click a row for its pods. A version is flagged when it differs from most
+    VMs, or when the service's pods run different versions (for example a rollout that is stuck).
   - **Warning events** from the last check window (a dropdown filters them by namespace), and **recent changes** (for example "pod X
     evicted at 14:15"). Click a change to open that pod's details; on the main page, a change opens its VM (and
     the pod, for a pod change).
   - Each service shows whether the VM **pulled the image** and the digest it pulled. The **Images** view
-    (next to List and Cards) lists every service's image, pulled digest, pull status, and whether other VMs
-    pulled the same build.
+    (next to List) shows, one short row per service, its version, pull status and whether other VMs pulled the
+    same build; hover a row for its image and digest, click it for the pod's details.
   - Click a pod for details: its version, image, pulled digest, pull status and policy, reason, message,
     containers and restarts.
 - **What to do:** for each problem, the app suggests a fix, with commands ready to paste
@@ -212,14 +216,14 @@ pods on it don't change that status: they show in its Issues column and put it u
     the same.
 
   The VM page's **Images** view lists all of this in one table.
-- **CPU/memory usage** needs metrics-server in the cluster. Without it the VM cards say "metrics
-  unavailable" and everything else still works.
+- **CPU/memory usage** needs metrics-server in the cluster. Without it the VM page says "no metrics"
+  and everything else still works.
 
 ## Recommendations
 
 Each problem the app finds gets a suggestion: why it happens and what to do, with commands ready to paste.
 The advice is in the side panel that opens when you click a pod, under **What to do**, collapsed until you click
-an item. A service with advice has a **What to do** link (in the List and Cards views) that opens the panel of
+an item. A service with advice has a **What to do** link (in the List view) that opens the panel of
 a pod the advice is about. Advice about the VM itself (unreachable, node pressure, high CPU/memory, cordoned) is
 behind the **What to do** button under the VM's status. On the main page, a 💡 chip in a VM's Issues shows how
 many suggestions it has.

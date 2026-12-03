@@ -1,6 +1,6 @@
 import { Check, Minus, X } from "lucide-react";
 import { useEffect } from "react";
-import { IMAGE_LABEL, IMAGE_TONE, age, bytes, clockTime, cores, shortDigest, ver } from "../format";
+import { IMAGE_LABEL, IMAGE_TONE, age, bytes, clockTime, cores, podStatusText, shortDigest, ver } from "../format";
 import type { PodInfo, ServiceInfo } from "../types";
 import { AdviceSection, type PodAdvice } from "./Recommendations";
 import { StatusBadge, StatusIcon } from "./StatusBadge";
@@ -38,8 +38,9 @@ export function PodDrawer({ pod, service, advice, adviceError, checkedAt, onClos
         </header>
 
         <div className="drawer-status">
-          <StatusBadge status={pod.status} size="lg" />
-          {pod.reason && <strong>{pod.reason}</strong>}
+          {/* the same words as the service list: Running, Pending, CrashLoopBackOff... (colour = how bad) */}
+          <StatusBadge status={pod.status} size="lg" label={podStatusText(pod)} />
+          {pod.reason && pod.reason !== podStatusText(pod) && pod.reason !== pod.phase && <span className="muted">{pod.reason}</span>}
         </div>
         {pod.message && <p className={`message box-${pod.status}`}>{pod.message}</p>}
 

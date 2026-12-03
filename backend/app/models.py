@@ -72,6 +72,9 @@ class ServiceInfo(BaseModel):
     builds_note: Optional[str] = None  # when mixed_builds: which pods differ, in plain words
     pods_pulled: int = 0
     pods_pull_failed: int = 0
+    # The workload exists but asks for no pods (scaled to 0, or a DaemonSet that fits no node):
+    # nothing of it runs, so it is not counted as a service of the VM and is listed last, greyed out.
+    not_running: bool = False
     pods: list[PodInfo] = Field(default_factory=list)
 
 
