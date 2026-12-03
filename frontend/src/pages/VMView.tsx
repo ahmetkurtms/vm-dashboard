@@ -1,4 +1,4 @@
-import { Container, Lightbulb, Rows3, Search, X } from "lucide-react";
+import { Container, Lightbulb, Rows3, Search, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, usePolling } from "../api";
 import type { Slice } from "../components/Donut";
@@ -11,7 +11,7 @@ import { StatusBadge } from "../components/StatusBadge";
 import { VMStrip } from "../components/VMStrip";
 import { usePersistent } from "../hooks";
 import { podWord, SEVERITY, type StatusWord, timeAgo, ver, WORD_TONE } from "../format";
-import type { PodInfo, Recommendation, ServiceInfo } from "../types";
+import type { PodInfo, Recommendation, ServiceInfo, VMSummary } from "../types";
 
 interface Props {
   clusterId: string;
@@ -19,11 +19,13 @@ interface Props {
   openPod?: string | null; // "namespace/name" from the URL: open that pod's side panel
   defaultNamespace: string; // shown first when this VM has it (config: default_namespace)
   refreshKey: number;
+  allVMs: VMSummary[]; // to name every VM that removing this one's kubeconfig also removes
+  onRemoved: () => void;
 }
 
 type SortMode = "problems" | "name";
 
-export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey }: Props) {
+export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey, allVMs, onRemoved }: Props) {
   const detail = usePolling(() => api.vm(clusterId, node), 30_000, [clusterId, node, refreshKey]);
   const changes = usePolling(() => api.clusterChanges(clusterId), 30_000, [clusterId, refreshKey]);
   const [storedOnlyProblems, setOnlyProblems] = usePersistent<boolean>("onlyProblems", false);
@@ -39,6 +41,8 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey 
   const [eventFilter, setEventFilter] = useState(""); // "" = all, else one namespace (eventNamespace)
   const [storedEventType, setEventType] = usePersistent<EventType>("eventType", "all");
   const eventType = isEventType(storedEventType) ? storedEventType : "all";
+  const [removing, setRemoving] = useState(false);
+  const [removeError, setRemoveError] = useState<string | null>(null);
 
   // ignore the previous VM's data while switching
   const vm = detail.data && detail.data.cluster_id === clusterId && (detail.data.node ?? "_") === node ? detail.data : null;
@@ -144,6 +148,24 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey 
     vm.checked_at && `checked ${timeAgo(vm.checked_at)}`,
   ].filter(Boolean) as string[];
 
+  async function remove() {
+    const file = vm!.kubeconfig_file;
+    // every VM from the same kubeconfig file goes with it (other nodes of its cluster, other contexts)
+    const names = [...new Set(allVMs.filter((v) => v.kubeconfig_file === file).map((v) => v.name))];
+    if (!names.length) names.push(vm!.name);
+    const what = names.length > 1 ? `these ${names.length} VMs (they come from the same kubeconfig):\n\n${names.join("\n")}` : `"${names[0]}"`;
+    if (!window.confirm(`Remove ${what}\n\nThis deletes kubeconfigs/${file} and the VM's history. Add it again to bring it back.`)) return;
+    setRemoving(true);
+    setRemoveError(null);
+    try {
+      await api.removeCluster(clusterId);
+      onRemoved();
+    } catch (e) {
+      setRemoveError(e instanceof Error ? e.message : String(e));
+      setRemoving(false);
+    }
+  }
+
   return (
     <>
       <section className={`vm-header s-${vm.status}`}>
@@ -187,8 +209,15 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey 
               <Lightbulb size={15} aria-hidden /> What to do{vmRecs.length > 1 ? ` (${vmRecs.length})` : ""}
             </button>
           )}
+          {vm.kubeconfig_file && (
+            <button type="button" className="btn small-btn danger" onClick={remove} disabled={removing} title={`Delete kubeconfigs/${vm.kubeconfig_file} and stop checking this VM`}>
+              <Trash2 size={15} aria-hidden /> {removing ? "Removing…" : "Remove VM"}
+            </button>
+          )}
         </div>
       </section>
+
+      {removeError && <div className="error-box">Could not remove the VM: {removeError}</div>}
 
       {vm.error && (
         <div className="error-box">

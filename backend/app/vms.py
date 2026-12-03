@@ -68,6 +68,7 @@ class VMSummary(BaseModel):
     advice: Optional[str] = None  # title of the most important recommendation
     advice_severity: Optional[str] = None
     advice_count: int = 0
+    kubeconfig_file: Optional[str] = None  # its file in the app's kubeconfigs/ folder; set only when it can be removed
 
 
 class VMDetail(VMSummary):

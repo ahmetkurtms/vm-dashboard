@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from fastapi.staticfiles import StaticFiles
 
 from .config import DATA_DIR, FRONTEND_DIST, Settings, config_file_path, load_settings, save_config_values
-from .kubeconfigs import MAX_BYTES, KubeconfigCheck, inspect_kubeconfig, load_names, save_kubeconfig
+from .kubeconfigs import MAX_BYTES, KubeconfigCheck, forget_names, inspect_kubeconfig, load_names, save_kubeconfig
 from .models import ClusterSnapshot
 from .navify import Navify, NavifyError
 from .scheduler import Monitor
@@ -142,10 +142,20 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
         if vm.recommendations:
             vm.advice, vm.advice_severity = vm.recommendations[0].title, vm.recommendations[0].severity
 
+    def own_file(ref) -> Optional[Path]:
+        """The ref's kubeconfig when it is in the app's own folder. Files listed in config.yaml are never removed."""
+        if demo:
+            return None
+        path = Path(ref.kubeconfig).resolve()
+        return path if path.parent == Path(settings.kubeconfig_dir).resolve() else None
+
     def all_vms() -> list[VMDetail]:
         details: list[VMDetail] = []
         for ref in monitor.clusters:
-            details.extend(vms_of(latest(ref), detail=True, evicted_limit=settings.evicted_unhealthy_count))  # type: ignore[arg-type]
+            own = own_file(ref)
+            for vm in vms_of(latest(ref), detail=True, evicted_limit=settings.evicted_unhealthy_count):
+                vm.kubeconfig_file = own.name if own else None
+                details.append(vm)  # type: ignore[arg-type]
         fleet = fleet_versions(details)
         digests = fleet_digests(details, fleet)
         for vm in details:
@@ -359,6 +369,30 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
             "vms": [{"key": v.key, "cluster_id": v.cluster_id, "node": v.node, "name": v.name, "status": v.status,
                      "reason": v.reason, "error": v.error} for v in vms],
         }
+
+    # ---- removing VMs
+
+    @app.delete("/api/clusters/{cluster_id}")
+    def remove_cluster(cluster_id: str, request: Request) -> dict:
+        """Deletes the VM's kubeconfig file from the app's folder, with every VM in that file, and their history."""
+        kube_dir = _kubeconfig_guard(request)
+        with save_lock:
+            ref = monitor.get_ref(cluster_id)
+            if ref is None:
+                raise HTTPException(404, "Unknown VM")
+            path = own_file(ref)
+            if path is None:
+                raise HTTPException(400, f"{ref.kubeconfig} is not in the app's kubeconfigs folder, so the app does "
+                                         "not remove it. Delete it there, or remove it from config.yaml.")
+            gone = [c for c in monitor.clusters if own_file(c) == path]
+            path.unlink(missing_ok=True)
+            monitor.rediscover()
+            still = {c.context for c in monitor.clusters if Path(c.kubeconfig).resolve().parent == kube_dir.resolve()}
+            forget_names(kube_dir, {c.context for c in gone} - still)
+            for c in gone:
+                store.forget(c.id)
+        log.info("removed kubeconfig %s (%s)", path.name, ", ".join(c.id for c in gone))
+        return {"file": path.name, "removed": [c.id for c in gone]}
 
     @app.post("/api/refresh")
     def refresh(cluster: Optional[str] = None) -> dict:

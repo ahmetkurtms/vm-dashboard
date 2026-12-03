@@ -183,6 +183,7 @@ export interface VMSummary {
   advice: string | null; // title of the most important recommendation
   advice_severity: Severity | null;
   advice_count: number;
+  kubeconfig_file: string | null; // its file in the app's kubeconfigs/ folder; null when the app cannot remove it
 }
 
 export type Severity = "critical" | "warning" | "info";

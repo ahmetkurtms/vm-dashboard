@@ -38,6 +38,8 @@ export const api = {
     request<KubeconfigCheck>("/api/kubeconfigs/check", json({ content })),
   addKubeconfig: (content: string, displayName?: string) =>
     request<AddKubeconfigResult>("/api/kubeconfigs", json({ content, display_name: displayName || null })),
+  removeCluster: (clusterId: string) =>
+    request<{ file: string; removed: string[] }>(`/api/clusters/${encodeURIComponent(clusterId)}`, { ...json({}), method: "DELETE" }),
   settings: () => request<SettingsView>("/api/settings"),
   saveSettings: (changes: Partial<EditableSettings>) =>
     request<SettingsView>("/api/settings", { ...json(changes), method: "PUT" }),

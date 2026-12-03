@@ -193,6 +193,14 @@ def save_kubeconfig(kube_dir: Path, content: str, check: KubeconfigCheck, displa
     return path
 
 
+def forget_names(kube_dir: Path, contexts: set[str]) -> None:
+    """Drops the display names given in the UI to these contexts."""
+    names = load_names(kube_dir)
+    kept = {k: v for k, v in names.items() if k not in contexts}
+    if kept != names:
+        (kube_dir / NAMES_FILE).write_text(json.dumps(kept, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
 def load_names(kube_dir: Path) -> dict[str, str]:
     try:
         data = json.loads((kube_dir / NAMES_FILE).read_text(encoding="utf-8"))

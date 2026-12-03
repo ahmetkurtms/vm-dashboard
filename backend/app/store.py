@@ -98,6 +98,12 @@ class Store:
             rows = self._db.execute(sql, args).fetchall()
         return [Change(**{k: r[k] for k in r.keys() if k != "id"}) for r in rows]
 
+    def forget(self, cluster_id: str) -> None:
+        """Drops a removed cluster's history."""
+        with self._lock, self._db:
+            self._db.execute("DELETE FROM snapshots WHERE cluster_id=?", (cluster_id,))
+            self._db.execute("DELETE FROM changes WHERE cluster_id=?", (cluster_id,))
+
     # ---- retention
 
     def purge(self, days: float) -> None:

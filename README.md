@@ -41,6 +41,8 @@ Kubernetes desktop client. It reads ordinary kubeconfig files and runs a read-on
   away (no restart) and are written into `config.yaml`, keeping its comments. Kubeconfig paths and
   `extra_path` are shown but can only be changed in the file, because they decide which login programs run.
 - **Add VM:** pick VMs from Navify's list of edge clusters, or upload or paste a kubeconfig.
+- **Remove VM:** on a VM's page, **Remove VM** deletes its kubeconfig from `kubeconfigs/` and its history.
+  Kubeconfigs from `~/.kube/config` or listed in `config.yaml` are never deleted by the app.
 - **History:** every check is kept in SQLite (`data/dashboard.db`) for 7 days; each VM page's recent changes
   come from it.
 

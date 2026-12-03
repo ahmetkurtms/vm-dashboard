@@ -203,6 +203,8 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .btn.link { background: none; border: none; box-shadow: none; padding: 0; color: var(--accent-ink); font-size: inherit; }
 .btn.link:hover { text-decoration: underline; background: none; }
 .small-btn { padding: 5px 12px; font-size: 13px; }
+.btn.danger { color: var(--unhealthy-ink); }
+.btn.danger:hover { background: color-mix(in srgb, var(--unhealthy) 10%, var(--surface)); border-color: color-mix(in srgb, var(--unhealthy) 45%, transparent); }
 .spin { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }

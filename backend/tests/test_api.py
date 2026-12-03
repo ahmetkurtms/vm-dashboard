@@ -51,3 +51,30 @@ def test_overview_refresh_and_unreachable(tmp_path):
         assert len(api.get("/api/clusters/dead-vm/history").json()) == 1
         assert api.get("/api/clusters/nope").status_code == 404
         assert api.post("/api/refresh?cluster=dead-vm").json() == {"checked": 1}
+
+
+def test_remove_vm(tmp_path):
+    listed = tmp_path / "listed.yaml"  # a kubeconfig from config.yaml: never removed by the app
+    listed.write_text(KUBECONFIG.replace("dead-vm", "listed-vm"))
+    ui = tmp_path / "ui"
+    settings = Settings(kubeconfigs=[str(listed)], db_path=str(tmp_path / "t.db"), kubeconfig_dir=str(ui),
+                        request_timeout_seconds=2)
+    with TestClient(create_app(settings, start_scheduler=False)) as api:
+        one = KUBECONFIG.replace("- name: dead-vm-2\n  context: {cluster: dead, user: u}\n", "")
+        added = api.post("/api/kubeconfigs", json={"content": one, "display_name": "My VM"})
+        assert added.status_code == 200
+        file = added.json()["file"]
+        assert "dead-vm" in (ui / ".vm-names.json").read_text()
+        vms = {v["cluster_id"]: v["kubeconfig_file"] for v in api.get("/api/overview").json()["vms"]}
+        assert vms == {"listed-vm": None, "listed-vm-2": None, "dead-vm": file}
+
+        r = api.request("DELETE", "/api/clusters/listed-vm", json={})
+        assert r.status_code == 400 and listed.exists()
+
+        r = api.request("DELETE", "/api/clusters/dead-vm", json={})
+        assert r.status_code == 200 and r.json()["removed"] == ["dead-vm"]
+        assert not (ui / file).exists()
+        assert "dead-vm" not in (ui / ".vm-names.json").read_text()
+        assert [v["cluster_id"] for v in api.get("/api/overview").json()["vms"]] == ["listed-vm", "listed-vm-2"]
+        assert api.get("/api/clusters/dead-vm/history").json() == []
+        assert api.request("DELETE", "/api/clusters/dead-vm", json={}).status_code == 404

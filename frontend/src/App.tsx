@@ -163,6 +163,12 @@ export default function App() {
             openPod={podParam}
             defaultNamespace={o?.default_namespace ?? ""}
             refreshKey={refreshKey + (o?.last_run_at ? Date.parse(o.last_run_at) : 0)}
+            allVMs={o?.vms ?? []}
+            onRemoved={() => {
+              window.location.hash = "#/";
+              overview.reload();
+              setRefreshKey((k) => k + 1);
+            }}
           />
         ) : (
           <OverviewPage overview={o} onAddVM={() => setAdding(true)} key={refreshKey} />
