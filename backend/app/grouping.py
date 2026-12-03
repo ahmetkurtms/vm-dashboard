@@ -44,6 +44,16 @@ def resolve_owner(pod: dict, owner_index: dict[tuple[str, str, str], tuple[str, 
     return (kind, name)
 
 
+def _deployment_of_replicaset(pod: dict, rs_name: str, ns: str, deployments: set[tuple[str, str]]) -> Optional[tuple[str, str]]:
+    """When the ReplicaSet itself could not be read (e.g. no permission to list them), find its Deployment
+    from the name Kubernetes gives it, "<deployment>-<pod-template-hash>", so the pods are not shown as a
+    second, separate service. Only used when that Deployment really exists."""
+    h = ((pod.get("metadata") or {}).get("labels") or {}).get("pod-template-hash")
+    if h and rs_name.endswith(f"-{h}") and (ns, rs_name[: -len(h) - 1]) in deployments:
+        return ("Deployment", rs_name[: -len(h) - 1])
+    return None
+
+
 def _replicas(kind: str, obj: dict) -> tuple[Optional[int], Optional[int]]:
     spec, st = obj.get("spec") or {}, obj.get("status") or {}
     if kind in ("Deployment", "StatefulSet", "ReplicaSet"):
@@ -79,8 +89,12 @@ def group_services(
             svc.desired, svc.ready = _replicas(kind, obj)
             svc.version, svc.images = workload_version(obj)
 
+    deployments = {((o.get("metadata") or {}).get("namespace", ""), (o.get("metadata") or {}).get("name"))
+                   for o in workloads.get("Deployment", [])}
     for raw, info in pods:
         kind, name = resolve_owner(raw, owner_index)
+        if kind == "ReplicaSet":
+            kind, name = _deployment_of_replicaset(raw, name, info.namespace, deployments) or (kind, name)
         get(info.namespace, kind, name).pods.append(info)
 
     for svc in services.values():
