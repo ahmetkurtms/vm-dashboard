@@ -10,30 +10,25 @@ interface Props {
   onPodClick: (pod: PodInfo) => void;
 }
 
-/** One row per service: which image it should run, which build the VM pulled, and whether that matches the fleet. */
-/** Lets a long image reference break after "/", ":" or "@" instead of in the middle of a word. */
-function breakable(text: string): ReactNode[] {
-  return text.split(/(?<=[/:@])/).flatMap((part, i) => (i ? [<wbr key={i} />, part] : [part]));
-}
-
+/**
+ * One short row per service: its version, whether its pods pulled their image, and whether it matches the
+ * other VMs. Image references and digests are in the row's tooltip and in the pod panel (click the row),
+ * so the table stays readable with hundreds of services.
+ */
 export function ImagesTable({ services, fleetVersions, fleetDigests, onPodClick }: Props) {
   return (
     <div className="panel table-wrap" style={{ padding: 0 }}>
       <table className="svc-table images-table">
         <colgroup>
-          <col style={{ width: "18%" }} />
-          <col style={{ width: 170 }} />
           <col />
-          <col style={{ width: 210 }} />
           <col style={{ width: 200 }} />
-          <col style={{ width: "20%" }} />
+          <col style={{ width: 220 }} />
+          <col style={{ width: "30%" }} />
         </colgroup>
         <thead>
           <tr>
             <th>Service</th>
             <th>Version</th>
-            <th>Image</th>
-            <th>Digest pulled here</th>
             <th>Pulled</th>
             <th>Same as other VMs</th>
           </tr>
@@ -42,36 +37,29 @@ export function ImagesTable({ services, fleetVersions, fleetDigests, onPodClick 
           {services.map((s) => {
             const active = s.pods.filter((p) => p.status !== "evicted");
             const firstProblem = active.find((p) => p.image_status !== "pulled") ?? active[0];
+            const details = [
+              ...s.images.map((i) => `Image: ${i}`),
+              ...s.image_digests.map((d) => `Pulled: ${d}`),
+              firstProblem ? "Click to open one of its pods" : "",
+            ].filter(Boolean).join("\n");
             return (
               <tr
                 key={s.id}
-                className={firstProblem ? "svc-row" : undefined}
+                className={`${firstProblem ? "svc-row" : ""} ${s.not_running ? "idle" : ""}`}
                 onClick={firstProblem ? () => onPodClick(firstProblem) : undefined}
-                title={firstProblem ? "Open a pod of this service" : undefined}
+                title={details}
               >
                 <td>
-                  <strong className="wrap" style={{ display: "block" }}>
-                    {s.name}
-                  </strong>
-                  <span className="svc-sub">{s.namespace}</span>
+                  <strong className="wrap">{s.name}</strong>
+                  <span className="svc-sub"> · {s.namespace}</span>
                 </td>
                 <td>
                   <span className="version-tag">{ver(s.version)}</span>
                   {s.pod_versions.length > 1 && (
                     <div className="small text-warning">pods on {s.pod_versions.map(ver).join(", ")}</div>
                   )}
-                </td>
-                <td className="small muted">
-                  {s.images.length ? s.images.map((i) => <div key={i}>{breakable(i)}</div>) : "—"}
-                </td>
-                <td className="small" title={s.image_digests.join("\n")}>
-                  {s.image_digests.length === 0 ? (
-                    <span className="faint">not pulled</span>
-                  ) : (
-                    s.image_digests.map((d) => <div key={d}>{shortDigest(d)}</div>)
-                  )}
                   {s.mixed_builds && (
-                    <div className="text-warning" title={buildsByPod(s)}>
+                    <div className="small text-warning" title={buildsByPod(s)}>
                       same tag, {s.image_digests.length} different images
                     </div>
                   )}
@@ -100,20 +88,23 @@ function Cell({ status, children, title }: { status: Status; children: ReactNode
   );
 }
 
+/** Images are pulled per container, so this counts containers (not pods) of the service's running pods. */
 function PulledCell({ service: s, active }: { service: ServiceInfo; active: number }) {
-  if (active === 0) return <span className="faint small">no pods</span>;
-  if (s.pods_pull_failed > 0)
-    return (
-      <Cell status="unhealthy">
-        failed on {s.pods_pull_failed} of {active} pod{active === 1 ? "" : "s"}
-      </Cell>
-    );
-  if (s.pods_pulled === active) return <Cell status="healthy">{active === 1 ? "1 pod" : `all ${active} pods`}</Cell>;
-  const mismatch = s.pods.filter((p) => p.image_status === "mismatch").length;
-  if (mismatch > 0) return <Cell status="warning">{mismatch} pod(s) run another tag</Cell>;
+  if (active === 0) return <span className="faint small">{s.not_running ? "nothing running" : "no pods"}</span>;
+  const containers = s.pods.filter((p) => p.status !== "evicted").flatMap((p) => p.containers.filter((c) => !c.init));
+  if (containers.length === 0) return <Cell status="pending">not started</Cell>;
+  const n = containers.length;
+  const count = (st: string) => containers.filter((c) => c.image_status === st).length;
+  const word = (k: number) => (k === 1 ? "container" : "containers");
+  const failed = count("failed");
+  if (failed > 0) return <Cell status="unhealthy">failed on {failed} of {n} {word(n)}</Cell>;
+  const pulled = count("pulled");
+  if (pulled === n) return <Cell status="healthy">{n === 1 ? "1 container" : `all ${n} containers`}</Cell>;
+  const mismatch = count("mismatch");
+  if (mismatch > 0) return <Cell status="warning">{mismatch} {word(mismatch)} run another tag</Cell>;
   return (
     <Cell status="pending">
-      {s.pods_pulled}/{active} pods
+      {pulled}/{n} {word(n)}
     </Cell>
   );
 }

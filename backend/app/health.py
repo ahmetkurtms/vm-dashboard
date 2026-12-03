@@ -266,7 +266,9 @@ def classify_service(svc: ServiceInfo) -> ServiceInfo:
                 status = "warning"
             reason = f"{svc.ready}/{svc.desired} ready" + (f", {reason}" if reason else "")
         elif svc.desired == 0 and not active:
-            reason = reason or "Scaled to 0"
+            reason = reason or ("Runs on no node" if svc.kind == "DaemonSet" else "Scaled to 0")
+    # Leftover evicted pods do not make it running: they are what is left of earlier runs.
+    svc.not_running = svc.desired == 0 and not active
 
     if svc.mixed_builds and SEVERITY[status] < SEVERITY["warning"]:
         status, reason = "warning", svc.builds_note

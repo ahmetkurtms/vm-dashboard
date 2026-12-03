@@ -1,4 +1,4 @@
-import { Container, LayoutGrid, Lightbulb, Rows3, Search, X } from "lucide-react";
+import { Container, Lightbulb, Rows3, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, usePolling } from "../api";
 import type { Slice } from "../components/Donut";
@@ -6,7 +6,6 @@ import { ImagesTable } from "../components/ImagesTable";
 import { ChangesList, EventFilter, eventNamespace, NO_NAMESPACE, EventsList, EventTypeFilter, isEventType, matchesEventType, type EventType } from "../components/Lists";
 import { PodDrawer } from "../components/PodDrawer";
 import { adviceForPod, flatten, podForAdvice, vmAdvice, VMAdviceDrawer } from "../components/Recommendations";
-import { ServiceBox } from "../components/ServiceBox";
 import { ServiceList } from "../components/ServiceList";
 import { StatusBadge } from "../components/StatusBadge";
 import { VMStrip } from "../components/VMStrip";
@@ -33,8 +32,8 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey 
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<SortMode>("problems");
   const [podStatus, setPodStatus] = useState<Status | null>(null);
-  const [storedView, setView] = usePersistent<"list" | "cards" | "images">("serviceView", "list");
-  const view = storedView === "cards" || storedView === "images" ? storedView : "list";
+  const [storedView, setView] = usePersistent<"list" | "images">("serviceView", "list");
+  const view = storedView === "images" ? "images" : "list"; // "cards" saved by older versions falls back to the list
   const [selected, setSelected] = useState<PodInfo | null>(null);
   const [vmAdviceOpen, setVmAdviceOpen] = useState(false);
   const [eventFilter, setEventFilter] = useState(""); // "" = all, else one namespace (eventNamespace)
@@ -94,10 +93,12 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey 
           s.image_digests.some((d) => d.includes(q)) ||
           s.pods.some((p) => p.name.toLowerCase().includes(q)),
       )
-      .sort((a, b) =>
-        sort === "problems"
-          ? rank(b) - rank(a) || (nsOrder[b.namespace] ?? 0) - (nsOrder[a.namespace] ?? 0) || a.name.localeCompare(b.name)
-          : (nsOrder[b.namespace] ?? 0) - (nsOrder[a.namespace] ?? 0) || a.name.localeCompare(b.name),
+      .sort(
+        (a, b) =>
+          Number(!!a.not_running) - Number(!!b.not_running) || // scaled to 0: nothing runs, so always last
+          (sort === "problems"
+            ? rank(b) - rank(a) || (nsOrder[b.namespace] ?? 0) - (nsOrder[a.namespace] ?? 0) || a.name.localeCompare(b.name)
+            : (nsOrder[b.namespace] ?? 0) - (nsOrder[a.namespace] ?? 0) || a.name.localeCompare(b.name)),
       );
   }, [vm, namespace, search, onlyProblems, podStatus, sort, nsOrder]);
 
@@ -237,9 +238,6 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey 
                 <button type="button" aria-pressed={view === "list"} onClick={() => setView("list")} title="List">
                   <Rows3 size={15} aria-hidden /> List
                 </button>
-                <button type="button" aria-pressed={view === "cards"} onClick={() => setView("cards")} title="Cards">
-                  <LayoutGrid size={15} aria-hidden /> Cards
-                </button>
                 <button type="button" aria-pressed={view === "images"} onClick={() => setView("images")} title="Images: what each service runs and pulled">
                   <Container size={15} aria-hidden /> Images
                 </button>
@@ -258,25 +256,6 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey 
               checkedAt={vm.checked_at}
             />
           )}
-          {services.length > 0 && view === "cards" && (
-            <section className="grid services-grid">
-              {services.map((s) => (
-                <ServiceBox
-                  key={s.id}
-                  service={s}
-                  usualVersion={vm.fleet_versions[s.id]}
-                  usualDigest={vm.fleet_digests[s.id]}
-                  advice={adviceFor(s)}
-                  onAdvice={() => {
-                    const a = adviceFor(s);
-                    if (a) openAdvice(s, a);
-                  }}
-                  onPodClick={setSelected}
-                  onlyProblems={onlyProblems}
-                />
-              ))}
-            </section>
-          )}
           {services.length > 0 && view === "images" && (
             <ImagesTable services={services} fleetVersions={vm.fleet_versions} fleetDigests={vm.fleet_digests} onPodClick={setSelected} />
           )}
@@ -285,8 +264,8 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey 
           )}
           <div className="small faint">
             {view === "images"
-              ? "The image each service should run, the digest this VM pulled, and whether other VMs on the same version pulled the same build. Click a row to open one of its pods."
-              : `${view === "list" ? "Click a service to see its pods, or a pod square for its details." : "Click a pod for its details."} A dashed outline marks an evicted pod; an amber version differs from most VMs.`}
+              ? "Whether each service pulled its image, and whether other VMs on the same version run the same build. Hover a row for the image and digest; click it to open one of its pods."
+              : "Click a service to see its pods, or a pod square for its details. A dashed outline marks an evicted pod; an amber version differs from most VMs."}
           </div>
         </section>
       )}

@@ -60,6 +60,7 @@ export interface ServiceInfo {
   builds_note: string | null; // when mixed_builds: which pods run another image, in plain words
   pods_pulled: number;
   pods_pull_failed: number;
+  not_running: boolean; // the workload asks for no pods (scaled to 0): nothing of it runs
   pods: PodInfo[];
 }
 

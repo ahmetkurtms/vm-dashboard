@@ -209,7 +209,7 @@ def build_snapshot(snap: ClusterSnapshot, raw: RawState, settings: Settings, pre
         nodes=len(nodes),
         nodes_unhealthy=sum(n.status == "unhealthy" for n in nodes),
         nodes_warning=sum(n.status == "warning" for n in nodes),
-        services=len(services),
+        services=sum(not s.not_running for s in services),  # scaled-to-0 workloads run nothing
         services_unhealthy=sum(s.status == "unhealthy" for s in services),
         services_warning=sum(s.status == "warning" for s in services),
         pods=len(all_pods),

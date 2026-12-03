@@ -13,7 +13,7 @@ started, so the history strip and change log have something to show:
   sim-vm-07  healthy, but still on the previous project version (older Software / Language Pack Version too)
   sim-vm-08  comms-gateway 2.4.2 cannot be pulled (ImagePullBackOff); api-gateway OOMKilled once
   sim-vm-09  last nightly report job failed
-  sim-vm-10  cordoned for maintenance
+  sim-vm-10  cordoned for maintenance; execution-engine scaled to 0 (listed greyed, not counted)
 """
 
 from __future__ import annotations
@@ -452,6 +452,9 @@ def build_raw(vm: DemoVM, at: datetime, t0: datetime) -> RawState:
     if v == "sim-vm-10" and b.active(90):
         b.event("NodeNotSchedulable", "Node", v, None, f"Node {v} status is now: NodeNotSchedulable", minutes_ago=1,
                 type="Normal")
+    if v == "sim-vm-10":  # stopped for the maintenance: the Deployment is kept but scaled to 0, so nothing runs
+        engine = Svc("execution-engine", "Deployment", 0, 0, 0)
+        b.workload(engine, _project_version(vm, engine))
     return b.finish()
 
 

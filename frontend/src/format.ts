@@ -1,4 +1,4 @@
-import type { ImageStatus, Status, VersionDrift } from "./types";
+import type { ContainerInfo, ImageStatus, PodInfo, ServiceInfo, Status, VersionDrift } from "./types";
 
 export const STATUS_LABEL: Record<Status, string> = {
   healthy: "Healthy",
@@ -137,4 +137,49 @@ export function mostCommon(values: (string | null | undefined)[]): string | null
     if (n > bn || (n === bn && best !== null && v < best)) best = v;
   }
   return best;
+}
+
+/* ---------------------------------------------------------------- pod / container status, as OpenLens shows it */
+
+// Container "waiting" / "terminated" reasons that mean it is broken, not just starting (same as the backend rules).
+const BAD_CONTAINER_REASONS = new Set([
+  "CrashLoopBackOff", "ImagePullBackOff", "ErrImagePull", "InvalidImageName", "CreateContainerConfigError",
+  "CreateContainerError", "RunContainerError", "ErrImageNeverPull", "OOMKilled", "Error", "ContainerCannotRun",
+  "DeadlineExceeded",
+]);
+
+/** A pod's status in Kubernetes words: Running, Pending, Completed, Failed, Evicted, Terminating, or the
+ *  reason a container is broken (CrashLoopBackOff, ImagePullBackOff...). */
+export function podStatusText(p: PodInfo): string {
+  if (p.status === "evicted") return "Evicted";
+  if (p.reason === "Terminating") return "Terminating";
+  if (p.phase === "Succeeded") return "Completed";
+  const broken = p.containers.find((c) => !c.init && c.reason && BAD_CONTAINER_REASONS.has(c.reason) && c.state !== "running");
+  if (broken) return broken.reason!;
+  return p.phase ?? "Unknown";
+}
+
+/** A service's status in the same words: its worst pod's (a CronJob's newest run's), or why it has none. */
+export function serviceStatusText(s: ServiceInfo): string {
+  if (s.not_running) return s.reason ?? "Scaled to 0";
+  const active = s.pods.filter((p) => p.status !== "evicted");
+  if (!active.length) return s.pods.length ? "Evicted" : "No pods";
+  const pick =
+    s.kind === "CronJob" || s.kind === "Job"
+      ? newestPod(active)!
+      : active.reduce((a, b) => (SEVERITY[b.status] > SEVERITY[a.status] ? b : a));
+  return podStatusText(pick);
+}
+
+export function newestPod(pods: PodInfo[]): PodInfo | undefined {
+  return pods.reduce<PodInfo | undefined>((a, b) => (!a || (b.created_at ?? "") > (a.created_at ?? "") ? b : a), undefined);
+}
+
+/** Colour of one container square: running and ready, not ready yet, waiting, broken, or finished. */
+export type ContainerTone = "running" | "notready" | "waiting" | "failed" | "done";
+export function containerTone(c: ContainerInfo): ContainerTone {
+  if (c.reason && BAD_CONTAINER_REASONS.has(c.reason) && c.state !== "running") return "failed";
+  if (c.state === "running") return c.ready ? "running" : "notready";
+  if (c.state === "terminated") return "done";
+  return "waiting";
 }
