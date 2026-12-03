@@ -37,6 +37,13 @@ class Settings(BaseModel):
     max_parallel_clusters: int = 8
     # Advice shown for each kind of problem. The team edits this file; changes apply without a restart.
     recommendations_file: str = str(REPO_ROOT / "recommendations.yaml")
+    # Adding VMs from Navify (+ Add VM > From Navify): the API, its login, and which edges are listed.
+    navify_api_url: str = "https://api.eu1-dev.anywhere.navify.com"
+    navify_oidc_issuer_url: str = "https://api.eu1-dev.anywhere.navify.com/auth"
+    navify_oidc_client_id: str = "edge-k8s-api"
+    navify_name_filters: list[str] = Field(default_factory=lambda: ["ch-vm-", "tr-ist-"])
+    # Navify builds a kubeconfig on request, which takes a while.
+    navify_timeout_seconds: float = Field(600, gt=0)
     # The namespace the VM page's service list shows first (the project's). VMs without it show all namespaces.
     default_namespace: str = "auto-cu"
     # Versions shown at the top of each VM page: label -> name of the service whose version it is.

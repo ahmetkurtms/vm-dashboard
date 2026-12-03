@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -15,8 +16,9 @@ from pydantic import BaseModel, Field
 from fastapi.staticfiles import StaticFiles
 
 from .config import DATA_DIR, FRONTEND_DIST, Settings, config_file_path, load_settings, save_config_values
-from .kubeconfigs import MAX_BYTES, KubeconfigCheck, inspect_kubeconfig, save_kubeconfig
+from .kubeconfigs import MAX_BYTES, KubeconfigCheck, inspect_kubeconfig, load_names, save_kubeconfig
 from .models import ClusterSnapshot
+from .navify import Navify, NavifyError
 from .scheduler import Monitor
 from .store import Store
 from .recommendations import Catalog, VMContext, count_all, recommend
@@ -30,6 +32,15 @@ LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "testserver"}  # testserver: 
 class KubeconfigIn(BaseModel):
     content: str = Field(max_length=MAX_BYTES)
     display_name: Optional[str] = Field(None, max_length=100)
+
+
+class NavifyTokenIn(BaseModel):
+    token: Optional[str] = Field(None, max_length=20_000)  # None or "": sign in with kubelogin again
+
+
+class NavifyAddIn(BaseModel):
+    id: str = Field(max_length=128)
+    name: str = Field(max_length=100)  # the edge's name, used as the VM's display name
 
 
 class SettingsIn(BaseModel):
@@ -284,6 +295,61 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
         log.info("added kubeconfig %s (%d context(s))", path.name, len(check.contexts))
         monitor.rediscover()
         added = [c for c in monitor.clusters if Path(c.kubeconfig).resolve() == path.resolve()]
+        snaps = monitor.run_refs(added)
+        vms = [vm for snap in snaps for vm in vms_of(snap)]
+        return {
+            "file": path.name,
+            "vms": [{"key": v.key, "cluster_id": v.cluster_id, "node": v.node, "name": v.name, "status": v.status,
+                     "reason": v.reason, "error": v.error} for v in vms],
+        }
+
+    # ---- adding VMs from Navify
+
+    navify = Navify(settings)
+    save_lock = threading.Lock()  # one kubeconfig saved (and the VM list rebuilt) at a time
+
+    def known_vm_names() -> set[str]:
+        names = {c.name for c in monitor.clusters} | {c.context for c in monitor.clusters}
+        return names | set(load_names(Path(settings.kubeconfig_dir)).values())
+
+    def navify_call(fn):
+        try:
+            return fn()
+        except NavifyError as e:
+            raise HTTPException(e.status, str(e))
+
+    @app.post("/api/navify/edges")
+    def navify_edges(request: Request) -> dict:
+        """The Navify edges matching the name filters. Signs in first if needed (may open the browser)."""
+        _kubeconfig_guard(request)
+        edges = navify_call(lambda: navify.edges(known_vm_names()))
+        return {
+            "edges": [e.model_dump() for e in edges],
+            "filters": settings.navify_name_filters,
+            "api_url": settings.navify_api_url,
+            "pasted_token": navify.using_pasted_token,
+        }
+
+    @app.post("/api/navify/token")
+    def navify_token(body: NavifyTokenIn, request: Request) -> dict:
+        """Use a pasted token instead of signing in (kept in memory only); an empty token goes back to signing in."""
+        _kubeconfig_guard(request)
+        navify.set_token(body.token)
+        return {"pasted_token": navify.using_pasted_token}
+
+    @app.post("/api/navify/add")
+    def navify_add(body: NavifyAddIn, request: Request) -> dict:
+        """Downloads one edge's kubeconfig from Navify (slow), saves it named after the edge and checks it."""
+        kube_dir = _kubeconfig_guard(request)
+        content = navify_call(lambda: navify.kubeconfig(body.id))
+        with save_lock:
+            check = inspect_kubeconfig(content, {c.context for c in monitor.clusters}, kube_dir)
+            if not check.ok:
+                raise HTTPException(400, " ".join(check.errors))
+            path = save_kubeconfig(kube_dir, content, check, body.name)
+            log.info("added kubeconfig %s from Navify edge %s (%d context(s))", path.name, body.id, len(check.contexts))
+            monitor.rediscover()
+            added = [c for c in monitor.clusters if Path(c.kubeconfig).resolve() == path.resolve()]
         snaps = monitor.run_refs(added)
         vms = [vm for snap in snaps for vm in vms_of(snap)]
         return {

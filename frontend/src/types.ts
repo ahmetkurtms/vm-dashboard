@@ -268,6 +268,19 @@ export interface AddKubeconfigResult {
   vms: { key: string; cluster_id: string; node: string | null; name: string; status: Status; reason: string | null; error: string | null }[];
 }
 
+export interface NavifyEdge {
+  id: string;
+  name: string;
+  added: boolean; // a VM with this name is already on the dashboard
+}
+
+export interface NavifyEdges {
+  edges: NavifyEdge[]; // only the ones whose name matches the filters
+  filters: string[]; // e.g. ["ch-vm-", "tr-ist-"]
+  api_url: string;
+  pasted_token: boolean; // signed in with a pasted token rather than kubelogin
+}
+
 export interface EditableSettings {
   interval_minutes: number;
   history_days: number;
