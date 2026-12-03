@@ -189,9 +189,9 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, intervalMin
         </div>
       )}
 
+      {/* Pods chart top left, the node on the right: the two things to see first */}
       {vm.node_info && (
         <section className="vm-top">
-          <NodeCard node={vm.node_info} metricsAvailable={vm.metrics_available} checkedAt={vm.checked_at} />
           <article className="panel">
             <header className="card-head">
               <h3 className="panel-title">
@@ -208,8 +208,7 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, intervalMin
                 unit={["pod", "pods"]}
                 selected={podStatus}
                 onSelect={(k) => setPodStatus(k as Status | null)}
-                size={170}
-                big
+                size={136}
               />
             </div>
             {vm.version_drift.length > 0 ? (
@@ -234,6 +233,7 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, intervalMin
               <div className="small faint">All services run the same versions and image builds as the other VMs.</div>
             )}
           </article>
+          <NodeCard node={vm.node_info} metricsAvailable={vm.metrics_available} checkedAt={vm.checked_at} />
         </section>
       )}
 

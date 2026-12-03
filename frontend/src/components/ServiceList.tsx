@@ -87,7 +87,7 @@ export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, 
                     <div className="svc-name">
                       <ChevronRight size={18} className="chev" aria-hidden />
                       <div style={{ minWidth: 0 }}>
-                        <strong className="ellipsis" style={{ display: "block" }} title={s.name}>
+                        <strong className="wrap" style={{ display: "block" }}>
                           {s.name}
                         </strong>
                         <span className="svc-sub">
@@ -126,7 +126,7 @@ export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, 
                   </td>
                   <td>
                     {notes.length ? (
-                      <span className={`small ellipsis ${s.status !== "healthy" ? `text-${s.status}` : flagged ? "text-warning" : "muted"}`} style={{ display: "block", fontWeight: 600 }} title={notes.join(" · ")}>
+                      <span className={`small wrap ${s.status !== "healthy" ? `text-${s.status}` : flagged ? "text-warning" : "muted"}`} style={{ display: "block", fontWeight: 500 }} title={notes.join(" · ")}>
                         {notes.join(" · ")}
                       </span>
                     ) : (
@@ -165,10 +165,10 @@ export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, 
                               <td>
                                 <span className="pod-cell">
                                   <StatusIcon status={p.status} />
-                                  <span className="ellipsis" title={p.name}>{p.name}</span>
+                                  <span className="wrap">{p.name}</span>
                                 </span>
                               </td>
-                              <td className={`text-${p.status}`} style={{ fontWeight: 600 }}>
+                              <td className={`text-${p.status}`} style={{ fontWeight: 500 }}>
                                 {STATUS_LABEL[p.status]}
                               </td>
                               <td className="muted" title={p.message ?? p.reason ?? ""}>

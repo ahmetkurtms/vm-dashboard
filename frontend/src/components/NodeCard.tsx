@@ -18,8 +18,8 @@ export function NodeCard({ node, metricsAvailable, checkedAt }: { node: NodeInfo
     <article className="panel">
       <header className="card-head">
         <div className="card-title-wrap">
-          <h3 className="panel-title ellipsis" title={node.name}>
-            Node <span className="muted" style={{ fontWeight: 500 }}>{node.name}</span>
+          <h3 className="panel-title wrap">
+            Node <span className="muted" style={{ fontWeight: 400 }}>{node.name}</span>
           </h3>
           <div className="facts-row" style={{ marginTop: 3 }}>
             <span>{node.roles.length ? node.roles.join(", ") : "worker"}</span>
