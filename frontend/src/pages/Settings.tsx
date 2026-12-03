@@ -1,4 +1,4 @@
-import { ArrowLeft, Check, Monitor, Moon, Sun } from "lucide-react";
+import { Check, Monitor, Moon, Sun } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import type { Theme } from "../hooks";
@@ -104,12 +104,7 @@ export function SettingsPage({ theme, setTheme, onSaved }: Props) {
 
   return (
     <>
-      <div>
-        <a className="back-link" href="#/">
-          <ArrowLeft size={16} aria-hidden /> All VMs
-        </a>
-        <h1 className="page-heading">Settings</h1>
-      </div>
+      <h1 className="page-heading">Settings</h1>
 
       <section className="panel">
         <h2 className="panel-title">Theme</h2>

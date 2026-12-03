@@ -1,5 +1,5 @@
-import { ChevronRight, Clock, FlaskConical, Plus, RefreshCw, Server, Settings } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ArrowLeft, ChevronRight, Clock, FlaskConical, Plus, RefreshCw, Server, Settings } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { api, usePolling } from "./api";
 import { AddVMDialog } from "./components/AddVMDialog";
 import { timeAgo, timeUntil } from "./format";
@@ -18,6 +18,31 @@ function useHashRoute(): string {
   return hash;
 }
 
+/**
+ * Back that stays inside the dashboard: returns to the previous dashboard page, or to the overview
+ * when this page was opened directly (a link, a bookmark) and there is no dashboard page to go back to.
+ * Each history entry remembers how many dashboard pages came before it (history.state.depth), so this
+ * also works after a reload and with the browser's own back/forward buttons.
+ */
+function useInAppBack(hash: string): () => void {
+  const depth = useRef(0);
+  const started = useRef(false);
+  useEffect(() => {
+    const state = window.history.state as { depth?: number } | null;
+    if (typeof state?.depth === "number") {
+      depth.current = state.depth; // back/forward or reload onto a known page
+    } else {
+      depth.current = started.current ? depth.current + 1 : 0; // a new page (or the first one)
+      window.history.replaceState({ ...state, depth: depth.current }, "");
+    }
+    started.current = true;
+  }, [hash]);
+  return () => {
+    if (depth.current > 0) window.history.back();
+    else window.location.hash = "#/";
+  };
+}
+
 function useNow(everyMs = 1000): number {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
@@ -29,6 +54,7 @@ function useNow(everyMs = 1000): number {
 
 export default function App() {
   const hash = useHashRoute();
+  const goBack = useInAppBack(hash);
   const now = useNow();
   const [theme, setTheme] = useTheme();
   const overview = usePolling(api.overview, 30_000);
@@ -67,6 +93,11 @@ export default function App() {
   return (
     <div className="main">
       <header className="topbar">
+        {crumb && (
+          <button type="button" className="btn back-btn" onClick={goBack} title="Back to the previous page">
+            <ArrowLeft size={16} aria-hidden /> Back
+          </button>
+        )}
         <a className="brand" href="#/" title="All VMs">
           <span className="brand-mark" aria-hidden>
             <Server size={17} />
