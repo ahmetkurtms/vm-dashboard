@@ -1,18 +1,18 @@
-import { Container, LayoutGrid, Rows3, Search, X } from "lucide-react";
+import { Container, LayoutGrid, Lightbulb, Rows3, Search, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { api, usePolling } from "../api";
 import { Donut, type Slice } from "../components/Donut";
 import { ImagesTable } from "../components/ImagesTable";
-import { ChangesList, EventsList, HistoryStrip } from "../components/Lists";
+import { ChangesList, EventsList } from "../components/Lists";
 import { NodeCard } from "../components/NodeCard";
 import { PodDrawer } from "../components/PodDrawer";
-import { flatten, RecommendationsPanel } from "../components/Recommendations";
+import { adviceForPod, flatten, podForAdvice, vmAdvice, VMAdviceDrawer } from "../components/Recommendations";
 import { ServiceBox } from "../components/ServiceBox";
 import { ServiceList } from "../components/ServiceList";
 import { StatusBadge } from "../components/StatusBadge";
 import { usePersistent } from "../hooks";
 import { SEVERITY, shortDigest, timeAgo, ver } from "../format";
-import type { PodInfo, ServiceInfo, Status } from "../types";
+import type { PodInfo, Recommendation, ServiceInfo, Status } from "../types";
 
 interface Props {
   clusterId: string;
@@ -26,7 +26,6 @@ type SortMode = "problems" | "name";
 export function VMView({ clusterId, node, intervalMinutes, refreshKey }: Props) {
   const detail = usePolling(() => api.vm(clusterId, node), 30_000, [clusterId, node, refreshKey]);
   const changes = usePolling(() => api.clusterChanges(clusterId), 30_000, [clusterId, refreshKey]);
-  const history = usePolling(() => api.clusterHistory(clusterId), 60_000, [clusterId, refreshKey]);
   const [storedOnlyProblems, setOnlyProblems] = usePersistent<boolean>("onlyProblems", false);
   const onlyProblems = !!storedOnlyProblems; // older versions stored "1"/"0"
   const [namespace, setNamespace] = useState("");
@@ -36,6 +35,7 @@ export function VMView({ clusterId, node, intervalMinutes, refreshKey }: Props) 
   const [storedView, setView] = usePersistent<"list" | "cards" | "images">("serviceView", "list");
   const view = storedView === "cards" || storedView === "images" ? storedView : "list";
   const [selected, setSelected] = useState<PodInfo | null>(null);
+  const [vmAdviceOpen, setVmAdviceOpen] = useState(false);
 
   // ignore the previous VM's data while switching
   const vm = detail.data && detail.data.cluster_id === clusterId && (detail.data.node ?? "_") === node ? detail.data : null;
@@ -80,10 +80,16 @@ export function VMView({ clusterId, node, intervalMinutes, refreshKey }: Props) 
 
   const allRecs = flatten(vm.recommendations);
   const adviceFor = (s: ServiceInfo) => allRecs.find((r) => r.services.includes(s.id));
-  const selectedRecs = selected ? allRecs.filter((r) => r.pods.includes(`${selected.namespace}/${selected.name}`)) : [];
   const selectedService = selected
     ? vm.services.find((s) => s.pods.some((p) => p.name === selected.name && p.namespace === selected.namespace))
     : undefined;
+  const selectedAdvice = selected ? adviceForPod(vm.recommendations, selected, selectedService?.id) : [];
+  const vmRecs = vmAdvice(vm.recommendations);
+  // a service's "What to do" opens the side panel of a pod the advice is about
+  const openAdvice = (s: ServiceInfo, advice: Recommendation) => {
+    const pod = podForAdvice(s.pods, advice);
+    if (pod) setSelected(pod);
+  };
   const c = vm.counts;
   const podSlices: Slice[] = [
     { key: "healthy", label: "Running", value: c.pods - c.pods_unhealthy - c.pods_warning - c.pods_evicted, status: "healthy" },
@@ -137,6 +143,11 @@ export function VMView({ clusterId, node, intervalMinutes, refreshKey }: Props) 
         <div className="vm-header-status">
           <StatusBadge status={vm.status} size="lg" />
           {vm.reason && vm.status !== "healthy" && <div className="reason">{vm.reason}</div>}
+          {(vmRecs.length > 0 || vm.recommendations_error) && (
+            <button type="button" className="btn small-btn" onClick={() => setVmAdviceOpen(true)} title={vmRecs[0]?.title}>
+              <Lightbulb size={15} aria-hidden /> What to do{vmRecs.length > 1 ? ` (${vmRecs.length})` : ""}
+            </button>
+          )}
         </div>
       </section>
 
@@ -151,13 +162,9 @@ export function VMView({ clusterId, node, intervalMinutes, refreshKey }: Props) 
         </div>
       )}
 
-      <RecommendationsPanel recommendations={vm.recommendations} error={vm.recommendations_error} />
-
-      <HistoryStrip points={history.data ?? []} />
-
       {vm.node_info && (
         <section className="vm-top">
-          <NodeCard node={vm.node_info} metricsAvailable={vm.metrics_available} />
+          <NodeCard node={vm.node_info} metricsAvailable={vm.metrics_available} checkedAt={vm.checked_at} />
           <article className="panel">
             <header className="card-head">
               <h3 className="panel-title">
@@ -254,8 +261,10 @@ export function VMView({ clusterId, node, intervalMinutes, refreshKey }: Props) 
               fleetVersions={vm.fleet_versions}
               fleetDigests={vm.fleet_digests}
               adviceFor={adviceFor}
+              onAdvice={openAdvice}
               onPodClick={setSelected}
               onlyProblems={onlyProblems}
+              checkedAt={vm.checked_at}
             />
           )}
           {services.length > 0 && view === "cards" && (
@@ -267,6 +276,10 @@ export function VMView({ clusterId, node, intervalMinutes, refreshKey }: Props) 
                   usualVersion={vm.fleet_versions[s.id]}
                   usualDigest={vm.fleet_digests[s.id]}
                   advice={adviceFor(s)}
+                  onAdvice={() => {
+                    const a = adviceFor(s);
+                    if (a) openAdvice(s, a);
+                  }}
                   onPodClick={setSelected}
                   onlyProblems={onlyProblems}
                 />
@@ -306,8 +319,18 @@ export function VMView({ clusterId, node, intervalMinutes, refreshKey }: Props) 
         </div>
       </section>
 
+      {vmAdviceOpen && (
+        <VMAdviceDrawer name={vm.name} recs={vmRecs} error={vm.recommendations_error} onClose={() => setVmAdviceOpen(false)} />
+      )}
       {selected && (
-        <PodDrawer pod={selected} service={selectedService} recommendations={selectedRecs} onClose={() => setSelected(null)} />
+        <PodDrawer
+          pod={selected}
+          service={selectedService}
+          advice={selectedAdvice}
+          adviceError={vm.recommendations_error}
+          checkedAt={vm.checked_at}
+          onClose={() => setSelected(null)}
+        />
       )}
     </>
   );

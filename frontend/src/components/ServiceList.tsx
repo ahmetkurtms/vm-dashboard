@@ -1,8 +1,8 @@
 import { ChevronRight } from "lucide-react";
 import { Fragment, useState } from "react";
-import { age, IMAGE_LABEL, shortDigest, STATUS_LABEL, ver } from "../format";
+import { age, clockTime, IMAGE_LABEL, shortDigest, STATUS_LABEL, ver } from "../format";
 import type { PodInfo, Recommendation, ServiceInfo } from "../types";
-import { AdviceLink } from "./ServiceBox";
+import { AdviceLink } from "./Recommendations";
 import { StatusBadge, StatusIcon } from "./StatusBadge";
 
 interface Props {
@@ -10,8 +10,10 @@ interface Props {
   fleetVersions: Record<string, string>; // service id -> version most VMs run
   fleetDigests: Record<string, string>; // service id -> image digest most VMs on that version pulled
   adviceFor: (s: ServiceInfo) => Recommendation | undefined;
+  onAdvice: (s: ServiceInfo, advice: Recommendation) => void; // opens the side panel with that advice
   onPodClick: (pod: PodInfo) => void;
   onlyProblems: boolean;
+  checkedAt: string | null; // the VM's last check: pod ages are measured then
 }
 
 const MAX_DOTS = 24;
@@ -20,7 +22,7 @@ const MAX_DOTS = 24;
  * Services as a calm, scannable list: one row per service, its pods as small status squares.
  * Click a row to see its pods; click a pod (square or row) for its details.
  */
-export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, onPodClick, onlyProblems }: Props) {
+export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, onAdvice, onPodClick, onlyProblems, checkedAt }: Props) {
   const [open, setOpen] = useState<Set<string>>(new Set());
   const toggle = (id: string) =>
     setOpen((prev) => {
@@ -130,7 +132,7 @@ export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, 
                     ) : (
                       !advice && <span className="faint">—</span>
                     )}
-                    {advice && <AdviceLink advice={advice} />}
+                    {advice && <AdviceLink advice={advice} onOpen={() => onAdvice(s, advice)} />}
                   </td>
                 </tr>
                 {isOpen && (
@@ -143,8 +145,20 @@ export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, 
                           <col style={{ width: "26%" }} />
                           <col style={{ width: 110 }} />
                           <col style={{ width: 130 }} />
-                          <col style={{ width: 80 }} />
+                          <col style={{ width: 120 }} />
                         </colgroup>
+                        <thead>
+                          <tr>
+                            <th>
+                              <span className="pod-cell">Pod</span>
+                            </th>
+                            <th>Status</th>
+                            <th>Reason</th>
+                            <th>Restarts</th>
+                            <th>Version</th>
+                            <th title="How old the pod was when the VM was last checked">Age</th>
+                          </tr>
+                        </thead>
                         <tbody>
                           {pods.map((p) => (
                             <tr key={p.name} onClick={() => onPodClick(p)} title="Show pod details">
@@ -164,7 +178,9 @@ export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, 
                               <td>
                                 <span className={`version-tag ${p.version && p.version !== s.version ? "drift" : ""}`}>{ver(p.version)}</span>
                               </td>
-                              <td className="muted tabular">{age(p.created_at)}</td>
+                              <td className="muted tabular" title={p.created_at ? `Created ${clockTime(p.created_at)}` : undefined}>
+                                {age(p.created_at, checkedAt)}
+                              </td>
                             </tr>
                           ))}
                           {pods.length === 0 && (

@@ -1,7 +1,6 @@
-import { Lightbulb } from "lucide-react";
 import { IMAGE_LABEL, STATUS_LABEL, shortDigest, ver } from "../format";
 import type { PodInfo, Recommendation, ServiceInfo } from "../types";
-import { showRecommendation } from "./Recommendations";
+import { AdviceLink } from "./Recommendations";
 import { StatusBadge, StatusIcon } from "./StatusBadge";
 
 /** One compact, full-width row per pod: icon, short name, state on the right. */
@@ -37,11 +36,12 @@ interface Props {
   usualVersion?: string; // version most VMs run for this service
   usualDigest?: string; // image digest most VMs on that version pulled
   advice?: Recommendation; // the recommendation that covers this service, if any
+  onAdvice?: () => void; // opens the side panel with that advice
   onPodClick: (pod: PodInfo) => void;
   onlyProblems: boolean;
 }
 
-export function ServiceBox({ service, usualVersion, usualDigest, advice, onPodClick, onlyProblems }: Props) {
+export function ServiceBox({ service, usualVersion, usualDigest, advice, onAdvice, onPodClick, onlyProblems }: Props) {
   const pods = onlyProblems ? service.pods.filter((p) => p.status !== "healthy") : service.pods;
   const hidden = service.pods.length - pods.length;
   const mixed = service.pod_versions.length > 1;
@@ -65,7 +65,7 @@ export function ServiceBox({ service, usualVersion, usualDigest, advice, onPodCl
         </div>
         <div className="service-right">
           <StatusBadge status={service.status} />
-          {advice && <AdviceLink advice={advice} />}
+          {advice && onAdvice && <AdviceLink advice={advice} onOpen={onAdvice} />}
           {service.desired != null && (
             <span className="replicas" title="ready / desired replicas">
               {service.ready}/{service.desired} ready
@@ -117,23 +117,6 @@ export function ServiceBox({ service, usualVersion, usualDigest, advice, onPodCl
         {hidden > 0 && <li className="pod-list-note">+{hidden} healthy pod(s) hidden</li>}
       </ul>
     </article>
-  );
-}
-
-/** "What to do" link that opens the matching item in the Recommended actions panel. */
-export function AdviceLink({ advice }: { advice: Recommendation }) {
-  return (
-    <button
-      type="button"
-      className="btn link small advice-link"
-      onClick={(e) => {
-        e.stopPropagation();
-        showRecommendation(advice.key);
-      }}
-      title={advice.title}
-    >
-      <Lightbulb size={15} aria-hidden /> What to do
-    </button>
   );
 }
 

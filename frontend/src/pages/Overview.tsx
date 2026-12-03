@@ -40,7 +40,7 @@ function AdviceChip({ vm }: { vm: VMSummary }) {
   if (!vm.advice) return null;
   const more = vm.advice_count > 1 ? ` (+${vm.advice_count - 1} more)` : "";
   return (
-    <span className="chip plain" title={`Suggested: ${vm.advice}${more}. Open the VM for the steps.`}>
+    <span className="chip plain" title={`Suggested: ${vm.advice}${more}. On the VM page, click an affected pod (or What to do at the top) for the steps.`}>
       <Lightbulb size={13} aria-hidden /> {vm.advice_count}
     </span>
   );

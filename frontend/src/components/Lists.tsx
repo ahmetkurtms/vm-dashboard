@@ -1,5 +1,5 @@
 import { clockTime, STATUS_LABEL, timeAgo } from "../format";
-import type { Change, HistoryPoint, Status, WarningEvent } from "../types";
+import type { Change, Status, WarningEvent } from "../types";
 import { StatusIcon } from "./StatusBadge";
 
 export function EventsList({ events, windowMinutes }: { events: WarningEvent[]; windowMinutes: number }) {
@@ -52,28 +52,5 @@ export function ChangesList({ changes, showCluster = false }: { changes: Change[
         </li>
       ))}
     </ul>
-  );
-}
-
-/** One tick per check over the last 24h, coloured by the cluster's status at that check. */
-export function HistoryStrip({ points }: { points: HistoryPoint[] }) {
-  if (!points.length) return null;
-  return (
-    <div className="panel" aria-label="Cluster status at each check over the last 24 hours">
-      <div className="history-ticks">
-        {points.map((p, i) => (
-          <span
-            key={i}
-            className={`tick s-${p.status}`}
-            title={`${clockTime(p.checked_at)}: ${STATUS_LABEL[p.status]}`}
-          />
-        ))}
-      </div>
-      <div className="history-axis faint small">
-        <span>{clockTime(points[0].checked_at)}</span>
-        <span>Status over the last 24 h · {points.length} checks</span>
-        <span>now</span>
-      </div>
-    </div>
   );
 }

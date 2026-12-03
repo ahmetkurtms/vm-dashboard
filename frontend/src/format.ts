@@ -41,12 +41,20 @@ export function timeUntil(iso: string | null | undefined, now = Date.now()): str
   return m > 0 ? `${m}m ${String(s % 60).padStart(2, "0")}s` : `${s}s`;
 }
 
-export function age(iso: string | null | undefined, now = Date.now()): string {
+/**
+ * How old something was at `at` (the VM's last check), e.g. "6d 4h" or "1h 23m". Measured at the check, not
+ * against the clock, so it changes only when the VM is checked again.
+ */
+export function age(iso: string | null | undefined, at?: string | null): string {
   if (!iso) return "–";
-  const s = Math.max(0, (now - Date.parse(iso)) / 1000);
-  if (s < 3600) return `${Math.floor(s / 60)}m`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h`;
-  return `${Math.floor(s / 86400)}d`;
+  const ref = at ? Date.parse(at) : Date.now();
+  const m = Math.max(0, Math.floor((ref - Date.parse(iso)) / 60_000));
+  // two units rather than a rounded "6d" / "1h"
+  const two = (a: number, au: string, b: number, bu: string) => (b ? `${a}${au} ${b}${bu}` : `${a}${au}`);
+  if (m < 1) return "<1m";
+  if (m < 60) return `${m}m`;
+  if (m < 1440) return two(Math.floor(m / 60), "h", m % 60, "m");
+  return two(Math.floor(m / 1440), "d", Math.floor((m % 1440) / 60), "h");
 }
 
 export function clockTime(iso: string | null | undefined): string {
