@@ -1,7 +1,8 @@
 import { Ban, Check, TriangleAlert, X } from "lucide-react";
 import { useState } from "react";
 import { age, bytes, cores, driftText, ver } from "../format";
-import type { Status, VMDetail } from "../types";
+import type { StatusWord } from "../format";
+import type { VMDetail } from "../types";
 import { Donut, type Slice } from "./Donut";
 import { MiniMeter } from "./Meter";
 import { StatusBadge, StatusIcon } from "./StatusBadge";
@@ -9,8 +10,8 @@ import { StatusBadge, StatusIcon } from "./StatusBadge";
 interface Props {
   vm: VMDetail;
   podSlices: Slice[];
-  podStatus: Status | null;
-  onPodStatus: (s: Status | null) => void;
+  podStatus: StatusWord | null;
+  onPodStatus: (w: StatusWord | null) => void;
 }
 
 const DRIFT_SHOWN = 3; // differing services listed before "+N more"
@@ -66,7 +67,7 @@ export function VMStrip({ vm, podSlices, podStatus, onPodStatus }: Props) {
               type="button"
               className={`pod-count s-${s.status}`}
               aria-pressed={podStatus === s.key}
-              onClick={() => onPodStatus(podStatus === s.key ? null : (s.key as Status))}
+              onClick={() => onPodStatus(podStatus === s.key ? null : (s.key as StatusWord))}
               title={podStatus === s.key ? "Show all services" : `Show only services with ${s.label.toLowerCase()} pods`}
             >
               <StatusIcon status={s.status} size={14} />

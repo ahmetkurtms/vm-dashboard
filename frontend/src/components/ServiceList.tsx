@@ -1,6 +1,7 @@
-import { ChevronRight, CirclePause } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { Fragment, type MouseEvent, useState } from "react";
-import { age, clockTime, containerTone, IMAGE_LABEL, newestPod, podStatusText, serviceStatusText, shortDigest, ver } from "../format";
+import { age, clockTime, containerTone, IMAGE_LABEL, newestPod, podWord, serviceWord, shortDigest, ver, WORD_TONE } from "../format";
+import type { StatusWord } from "../format";
 import type { PodInfo, Recommendation, ServiceInfo } from "../types";
 import { AdviceLink } from "./Recommendations";
 import { StatusIcon } from "./StatusBadge";
@@ -17,6 +18,16 @@ interface Props {
 }
 
 const MAX_SQUARES = 30;
+
+/** Status word with its icon; colour and icon come from the word itself. */
+function WordBadge({ word, title }: { word: StatusWord; title?: string }) {
+  return (
+    <span className={`badge badge-md s-${WORD_TONE[word]}`} title={title}>
+      <StatusIcon status={WORD_TONE[word]} size={14} />
+      {word}
+    </span>
+  );
+}
 
 /**
  * One square per container, grouped by pod, as OpenLens shows them: green running, amber not ready yet,
@@ -134,7 +145,7 @@ export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, 
             return (
               <Fragment key={s.id}>
                 <tr
-                  className={`svc-row ${isOpen ? "open" : ""} ${s.not_running ? "idle" : ""}`}
+                  className={`svc-row ${isOpen ? "open" : ""}`}
                   onClick={() => toggle(s.id)}
                   tabIndex={0}
                   aria-expanded={isOpen}
@@ -154,17 +165,7 @@ export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, 
                     </div>
                   </td>
                   <td>
-                    {s.not_running ? (
-                      // nothing of it runs (e.g. kubectl scale --replicas=0)
-                      <span className="idle-status" title="The workload exists but asks for no pods, so nothing of it is running">
-                        <CirclePause size={14} aria-hidden /> {serviceStatusText(s)}
-                      </span>
-                    ) : (
-                      <span className={`badge badge-md s-${s.status}`} title={s.reason ?? undefined}>
-                        <StatusIcon status={s.status} size={14} />
-                        {serviceStatusText(s)}
-                      </span>
-                    )}
+                    <WordBadge word={serviceWord(s)} title={s.reason ?? undefined} />
                   </td>
                   <td>
                     <span className={`version-tag ${drift ? "drift" : ""}`} title={[ver(s.version) + (drift ? ` (most VMs run ${ver(usual)})` : ""), ...s.images].join("\n")}>
@@ -221,23 +222,23 @@ export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, 
                         </thead>
                         <tbody>
                           {pods.map((p) => {
-                            const status = podStatusText(p);
+                            const word = podWord(p);
                             return (
                               <tr key={p.name} onClick={() => onPodClick(p)} title="Show pod details">
                                 <td>
                                   <span className="pod-cell">
-                                    <StatusIcon status={p.status} />
+                                    <StatusIcon status={WORD_TONE[word]} />
                                     <span className="wrap">{p.name}</span>
                                   </span>
                                 </td>
                                 <td>
                                   <Containers pods={[p]} onPodClick={onPodClick} />
                                 </td>
-                                <td className={`text-${p.status}`} style={{ fontWeight: 500 }}>
-                                  {status}
+                                <td>
+                                  <WordBadge word={word} />
                                 </td>
                                 <td className="muted" title={p.message ?? p.reason ?? ""}>
-                                  {p.reason && p.reason !== status && p.reason !== p.phase ? p.reason : "—"}
+                                  {p.reason && p.reason !== word && p.reason !== p.phase ? p.reason : "—"}
                                 </td>
                                 <td className="muted tabular">{p.restarts}</td>
                                 <td>

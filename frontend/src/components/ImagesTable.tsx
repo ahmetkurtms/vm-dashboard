@@ -45,7 +45,7 @@ export function ImagesTable({ services, fleetVersions, fleetDigests, onPodClick 
             return (
               <tr
                 key={s.id}
-                className={`${firstProblem ? "svc-row" : ""} ${s.not_running ? "idle" : ""}`}
+                className={firstProblem ? "svc-row" : undefined}
                 onClick={firstProblem ? () => onPodClick(firstProblem) : undefined}
                 title={details}
               >
@@ -90,7 +90,7 @@ function Cell({ status, children, title }: { status: Status; children: ReactNode
 
 /** Images are pulled per container, so this counts containers (not pods) of the service's running pods. */
 function PulledCell({ service: s, active }: { service: ServiceInfo; active: number }) {
-  if (active === 0) return <span className="faint small">{s.not_running ? "nothing running" : "no pods"}</span>;
+  if (active === 0) return <span className="faint small">no pods</span>;
   const containers = s.pods.filter((p) => p.status !== "evicted").flatMap((p) => p.containers.filter((c) => !c.init));
   if (containers.length === 0) return <Cell status="pending">not started</Cell>;
   const n = containers.length;

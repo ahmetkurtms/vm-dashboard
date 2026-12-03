@@ -148,27 +148,43 @@ const BAD_CONTAINER_REASONS = new Set([
   "DeadlineExceeded",
 ]);
 
-/** A pod's status in Kubernetes words: Running, Pending, Completed, Failed, Evicted, Terminating, or the
- *  reason a container is broken (CrashLoopBackOff, ImagePullBackOff...). */
-export function podStatusText(p: PodInfo): string {
+/** The only status words the dashboard shows for pods and services. The colour always comes from the
+ *  word (never from somewhere else), so a red "Running" cannot happen. The detail (CrashLoopBackOff,
+ *  NotReady, ImagePullBackOff...) is in the Reason / Notes column and the tooltip. */
+export type StatusWord = "Running" | "Pending" | "Failed" | "Evicted" | "Completed";
+export const WORD_TONE: Record<StatusWord, Status> = {
+  Running: "healthy",
+  Completed: "healthy", // a finished CronJob / Job run
+  Pending: "warning", // not started yet, not ready, or shutting down
+  Failed: "unhealthy",
+  Evicted: "evicted",
+};
+
+/** Running: up and ready (restarts are their own column). Pending: not started, not ready or terminating.
+ *  Failed: crashing, image cannot be pulled, exited with an error. */
+export function podWord(p: PodInfo): StatusWord {
   if (p.status === "evicted") return "Evicted";
-  if (p.reason === "Terminating") return "Terminating";
+  if (p.status === "unhealthy") return "Failed";
   if (p.phase === "Succeeded") return "Completed";
-  const broken = p.containers.find((c) => !c.init && c.reason && BAD_CONTAINER_REASONS.has(c.reason) && c.state !== "running");
-  if (broken) return broken.reason!;
-  return p.phase ?? "Unknown";
+  const ready = p.total_containers > 0 && p.ready_containers >= p.total_containers;
+  if (p.phase === "Running" && ready && p.reason !== "Terminating") return "Running";
+  return "Pending";
 }
 
-/** A service's status in the same words: its worst pod's (a CronJob's newest run's), or why it has none. */
-export function serviceStatusText(s: ServiceInfo): string {
-  if (s.not_running) return s.reason ?? "Scaled to 0";
+/** A service is Failed when it is down or a pod of it fails, Pending when a pod is not ready yet (or fewer
+ *  replicas are ready than wanted), else Running. A CronJob / Job is judged by its newest run. */
+export function serviceWord(s: ServiceInfo): StatusWord {
   const active = s.pods.filter((p) => p.status !== "evicted");
-  if (!active.length) return s.pods.length ? "Evicted" : "No pods";
-  const pick =
-    s.kind === "CronJob" || s.kind === "Job"
-      ? newestPod(active)!
-      : active.reduce((a, b) => (SEVERITY[b.status] > SEVERITY[a.status] ? b : a));
-  return podStatusText(pick);
+  if (s.kind === "CronJob" || s.kind === "Job") {
+    const newest = newestPod(active);
+    return newest ? podWord(newest) : "Pending"; // no run yet
+  }
+  if (s.status === "unhealthy") return "Failed";
+  if (!active.length) return s.pods.length ? "Evicted" : "Pending";
+  const words = active.map(podWord);
+  if (words.includes("Failed")) return "Failed";
+  if (words.includes("Pending") || (s.desired != null && s.ready != null && s.ready < s.desired)) return "Pending";
+  return "Running";
 }
 
 export function newestPod(pods: PodInfo[]): PodInfo | undefined {

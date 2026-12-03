@@ -11,18 +11,19 @@ Kubernetes desktop client. It reads ordinary kubeconfig files and runs a read-on
   example 2 VMs on 2 versions) nothing is flagged, since no VM is the odd one out. The app follows the system
   light/dark theme or one you pick.
 - **Scaled to 0:** a workload that still exists but asks for no pods (`kubectl scale --replicas=0`, or a
-  DaemonSet that fits no node) runs nothing. It is listed last on the VM page, greyed out as *Scaled to 0*
-  rather than *Healthy*, and is not counted among the VM's services. In a cluster of several VMs it is listed
-  on none of them, since it runs on none.
+  DaemonSet that fits no node) runs nothing, so it is not listed and not counted among the VM's services
+  (OpenLens shows no pod for it either).
 - **VM page:**
   - **Software Version** and **Language Pack Version** at the top: the versions of `automation-system-management`
     and `static-content-server` on that VM (set by `key_versions`), in amber when most VMs run another one.
   - **The VM:** its conditions (Ready, memory/disk/PID pressure) and CPU/memory usage.
   - **Services:** one row per Deployment, StatefulSet, DaemonSet or CronJob, with the columns OpenLens shows
-    for pods: its status in Kubernetes words (*Running*, *Pending*, *CrashLoopBackOff*, *Completed*...), its
-    **version**, ready replicas, one square per **container** (grouped by pod; an evicted pod is a dashed
-    purple square), restarts and age. Click a row for its pods. A version is flagged when it differs from most
-    VMs, or when the service's pods run different versions (for example a rollout that is stuck).
+    for pods: its status (**Running**, **Pending**, **Failed**, **Evicted**, or **Completed** for a finished
+    job run; the colour always matches the word, and the detail such as CrashLoopBackOff is in the Notes and
+    the tooltip), its **version**, ready replicas, one square per **container** (grouped by pod; an evicted
+    pod is a dashed purple square), restarts and age. Click a row for its pods. A version is flagged when it
+    differs from most VMs, or when the service's pods run different versions (for example a rollout that is
+    stuck).
   - **Events:** every event Kubernetes still holds (it keeps them for about an hour), newest first, each with
     its age. One dropdown filters by type: **Normal**, **Warning**, **Critical** (a warning whose reason means
     something broke, such as BackOff, Failed, FailedScheduling, OOMKilling, Evicted or NodeNotReady) or all;

@@ -10,8 +10,8 @@ import { ServiceList } from "../components/ServiceList";
 import { StatusBadge } from "../components/StatusBadge";
 import { VMStrip } from "../components/VMStrip";
 import { usePersistent } from "../hooks";
-import { SEVERITY, timeAgo, ver } from "../format";
-import type { PodInfo, Recommendation, ServiceInfo, Status } from "../types";
+import { podWord, SEVERITY, type StatusWord, timeAgo, ver, WORD_TONE } from "../format";
+import type { PodInfo, Recommendation, ServiceInfo } from "../types";
 
 interface Props {
   clusterId: string;
@@ -31,7 +31,7 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey 
   const [chosenNamespace, setNamespace] = useState<string | null>(null); // null: not chosen, use the default
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<SortMode>("problems");
-  const [podStatus, setPodStatus] = useState<Status | null>(null);
+  const [podStatus, setPodStatus] = useState<StatusWord | null>(null);
   const [storedView, setView] = usePersistent<"list" | "images">("serviceView", "list");
   const view = storedView === "images" ? "images" : "list"; // "cards" saved by older versions falls back to the list
   const [selected, setSelected] = useState<PodInfo | null>(null);
@@ -81,9 +81,10 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey 
     const rank = (s: ServiceInfo) =>
       Math.max(SEVERITY[s.status], s.evicted_count ? 1 : 0, differs(s) ? 1 : 0, s.pods_pull_failed ? 2 : 0);
     return vm.services
+      .filter((s) => !s.not_running) // scaled to 0: nothing of it runs, so it is not listed
       .filter((s) => !namespace || s.namespace === namespace)
       .filter((s) => !onlyProblems || rank(s) > 0 || s.pods.some((p) => p.status !== "healthy"))
-      .filter((s) => !podStatus || s.pods.some((p) => p.status === podStatus))
+      .filter((s) => !podStatus || s.pods.some((p) => podWord(p) === podStatus))
       .filter(
         (s) =>
           !q ||
@@ -95,10 +96,9 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey 
       )
       .sort(
         (a, b) =>
-          Number(!!a.not_running) - Number(!!b.not_running) || // scaled to 0: nothing runs, so always last
-          (sort === "problems"
+          sort === "problems"
             ? rank(b) - rank(a) || (nsOrder[b.namespace] ?? 0) - (nsOrder[a.namespace] ?? 0) || a.name.localeCompare(b.name)
-            : (nsOrder[b.namespace] ?? 0) - (nsOrder[a.namespace] ?? 0) || a.name.localeCompare(b.name)),
+            : (nsOrder[b.namespace] ?? 0) - (nsOrder[a.namespace] ?? 0) || a.name.localeCompare(b.name),
       );
   }, [vm, namespace, search, onlyProblems, podStatus, sort, nsOrder]);
 
@@ -127,13 +127,15 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey 
     const pod = podForAdvice(s.pods, advice);
     if (pod) setSelected(pod);
   };
-  const c = vm.counts;
-  const podSlices: Slice[] = [
-    { key: "healthy", label: "Running", value: c.pods - c.pods_unhealthy - c.pods_warning - c.pods_evicted, status: "healthy" },
-    { key: "warning", label: "Warning", value: c.pods_warning, status: "warning" },
-    { key: "unhealthy", label: "Unhealthy", value: c.pods_unhealthy, status: "unhealthy" },
-    { key: "evicted", label: "Evicted", value: c.pods_evicted, status: "evicted" },
-  ];
+  // pods by the same words the list shows (Running, Pending, Failed...), so the strip and the list agree
+  const listed = vm.services.filter((s) => !s.not_running);
+  const wordCount = (w: StatusWord) => listed.reduce((n, s) => n + s.pods.filter((p) => podWord(p) === w).length, 0);
+  const podSlices: Slice[] = (["Running", "Completed", "Pending", "Failed", "Evicted"] as StatusWord[]).map((w) => ({
+    key: w,
+    label: w,
+    value: wordCount(w),
+    status: WORD_TONE[w],
+  }));
   const meta = [
     vm.subtitle,
     vm.internal_ip,
@@ -207,7 +209,7 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey 
           <div className="section-bar">
             <div className="toolbar">
               <h2 className="section-title">
-                Services <span className="count">{services.length === vm.services.length ? vm.services.length : `${services.length} of ${vm.services.length}`}</span>
+                Services <span className="count">{services.length === listed.length ? listed.length : `${services.length} of ${listed.length}`}</span>
               </h2>
               <label className="toggle">
                 <input type="checkbox" checked={onlyProblems} onChange={(e) => setOnlyProblems(e.target.checked)} />

@@ -470,10 +470,6 @@ button.chip:hover { background: var(--surface-hover); }
 .svc-row.open td { background: var(--surface-2); }
 .svc-row .chev { color: var(--ink-3); transition: transform 0.12s; flex: none; }
 .svc-row.open .chev { transform: rotate(90deg); }
-/* workloads that run nothing (scaled to 0): greyed out, listed last */
-tr.idle td { color: var(--ink-3); }
-tr.idle strong { color: var(--ink-2); font-weight: 500; }
-.idle-status { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-3); }
 .svc-name { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .svc-name strong { font-weight: 600; font-size: 14px; }
 .svc-sub { font-size: 13px; font-weight: 400; color: var(--ink-3); }
