@@ -17,6 +17,7 @@ interface Props {
   size?: number;
   hideZero?: string[]; // legend rows to omit while their value is 0
   big?: boolean; // larger centre figure and legend
+  row?: boolean; // legend as a row of tiles instead of a column (saves height)
 }
 
 const R = 46;
@@ -28,7 +29,7 @@ const GAP = 2; // px of surface between slices
  * Status donut. The ring is a static picture; the legend beside it is the control:
  * every row has icon, label, count and share, and clicking a row toggles it as a filter.
  */
-export function Donut({ slices, centerLabel, unit, selected = null, onSelect, size = 132, hideZero = [], big = false }: Props) {
+export function Donut({ slices, centerLabel, unit, selected = null, onSelect, size = 132, hideZero = [], big = false, row = false }: Props) {
   const total = slices.reduce((n, s) => n + s.value, 0);
   const visible = slices.filter((s) => s.value > 0);
 
@@ -75,7 +76,7 @@ export function Donut({ slices, centerLabel, unit, selected = null, onSelect, si
           <div className="donut-label">{centerLabel}</div>
         </div>
       </div>
-      <ul className={`legend ${big ? "big" : ""}`}>
+      <ul className={`legend ${big ? "big" : ""} ${row ? "row" : ""}`}>
         {slices
           .filter((s) => s.value > 0 || !hideZero.includes(s.key))
           .map((s) => (
