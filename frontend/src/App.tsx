@@ -162,7 +162,6 @@ export default function App() {
             node={node}
             openPod={podParam}
             defaultNamespace={o?.default_namespace ?? ""}
-            intervalMinutes={o?.interval_minutes ?? 15}
             refreshKey={refreshKey + (o?.last_run_at ? Date.parse(o.last_run_at) : 0)}
           />
         ) : (

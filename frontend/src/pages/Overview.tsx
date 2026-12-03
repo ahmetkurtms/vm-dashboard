@@ -1,13 +1,11 @@
 import { ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronDown, ChevronUp, ChevronsUpDown, LayoutGrid, Lightbulb, Plus, Rows3, Search, X } from "lucide-react";
-import { useMemo, useState } from "react";
-import { api, usePolling } from "../api";
+import { useMemo, useState, type ReactNode } from "react";
 import { Donut, type Slice } from "../components/Donut";
-import { ChangesList } from "../components/Lists";
 import { Meter, MiniMeter } from "../components/Meter";
 import { StatusBadge, StatusIcon } from "../components/StatusBadge";
 import { usePersistent } from "../hooks";
 import { driftText, mostCommon, STATUS_LABEL, timeAgo, ver } from "../format";
-import type { Change, Overview as OverviewData, Status, VMSummary } from "../types";
+import type { KeyVersion, Overview as OverviewData, Status, VMSummary } from "../types";
 import { defaultDir, needsAttention, SORT_LABEL, sortVMs, type SortDir, type SortKey } from "../vmSort";
 
 /** A VM's page; with `pod` ("namespace/name") the page opens with that pod's side panel. */
@@ -31,7 +29,7 @@ function matchesFilter(v: VMSummary, f: Filter): boolean {
 
 function matchesSearch(v: VMSummary, q: string): boolean {
   if (!q) return true;
-  return [v.name, v.subtitle, v.internal_ip, v.main_version, v.cluster_name, v.node]
+  return [v.name, v.subtitle, v.internal_ip, v.main_version, v.cluster_name, v.node, ...v.key_versions.map((k) => k.version)]
     .some((x) => x && x.toLowerCase().includes(q));
 }
 
@@ -60,7 +58,7 @@ function AdviceLine({ vm }: { vm: VMSummary }) {
   );
 }
 
-function IssueChips({ vm, max = 4, compact = false }: { vm: VMSummary; max?: number; compact?: boolean }) {
+function IssueChips({ vm, evictedLimit, max = 4, compact = false }: { vm: VMSummary; evictedLimit: number; max?: number; compact?: boolean }) {
   if (!vm.reachable || !vm.node) {
     return (
       <span className="issues">
@@ -78,8 +76,15 @@ function IssueChips({ vm, max = 4, compact = false }: { vm: VMSummary; max?: num
     chips.push({ key: "su", status: "unhealthy", text: `${c.services_unhealthy} svc unhealthy`, title: `${c.services_unhealthy} service(s) with failing pods or no ready replicas` });
   if (c.services_warning)
     chips.push({ key: "sw", status: "warning", text: `${c.services_warning} svc degraded`, title: `${c.services_warning} service(s) with fewer ready replicas than wanted, or pods with warnings` });
-  if (c.pods_evicted)
-    chips.push({ key: "ev", status: "evicted", text: `${c.pods_evicted} evicted`, title: `${c.pods_evicted} evicted pod(s)` });
+  if (c.pods_evicted) {
+    const tooMany = c.pods_evicted >= evictedLimit; // this alone makes the VM unhealthy
+    chips.push({
+      key: "ev",
+      status: tooMany ? "unhealthy" : "evicted",
+      text: `${c.pods_evicted} evicted`,
+      title: `${c.pods_evicted} evicted pod(s)${tooMany ? `: ${evictedLimit} or more make a VM unhealthy` : ""}`,
+    });
+  }
   if (vm.version_drift.length)
     chips.push({
       key: "vd",
@@ -127,22 +132,42 @@ function VersionTag({ version, fleetVersion }: { version: string; fleetVersion: 
   );
 }
 
+/** One of the versions shown at the top of a VM page (e.g. Software Version); amber when most VMs run another. */
+function KeyVersionTag({ k }: { k: KeyVersion | undefined }) {
+  if (!k || !k.found) return <span className="faint" title={k ? `${k.service} is not running on this VM` : undefined}>—</span>;
+  return (
+    <span className={`version-tag ${k.usual ? "drift" : ""}`} title={`${k.service}${k.usual ? `\nMost VMs run ${ver(k.usual)}` : ""}`}>
+      {ver(k.version)}
+    </span>
+  );
+}
+
+/** The version shown for a VM: its key versions when the config names some, else its main version. */
+function VersionCells({ vm, labels, fleetVersion, cell }: { vm: VMSummary; labels: string[]; fleetVersion: string | null; cell: (label: string, body: ReactNode) => ReactNode }) {
+  const known = vm.reachable && vm.node;
+  if (!labels.length)
+    return <>{cell("Version", vm.main_version ? <VersionTag version={vm.main_version} fleetVersion={fleetVersion} /> : <span className="faint">—</span>)}</>;
+  return <>{labels.map((l) => cell(l, known ? <KeyVersionTag k={vm.key_versions.find((k) => k.label === l)} /> : <span className="faint">—</span>))}</>;
+}
+
 /* ---------------------------------------------------------------- table view */
 
-// Fixed widths (table-layout: fixed) so columns never jump while searching or filtering; Name and Issues share the rest.
-const COLUMNS: { key: SortKey | null; label: string; className?: string; width?: number | string }[] = [
-  { key: "name", label: "Name", width: "15%" },
-  { key: "status", label: "Status", width: 145 },
-  { key: "cpu", label: "CPU", width: 125 },
-  { key: "memory", label: "Memory", width: 125 },
-  { key: null, label: "Version", width: 125 },
-  { key: "services", label: "Services", className: "num", width: 100 },
-  { key: "pods", label: "Pods", className: "num", width: 72 },
-  { key: "issues", label: "Issues" },
-  { key: "checked", label: "Checked", width: 108 },
+// Fixed widths (table-layout: fixed) so columns never jump while searching or filtering. They are shares of the
+// width, so the columns spread evenly on any screen; Name takes what is left. "mid" columns are centred.
+type Column = { key: SortKey | null; label: string; className?: string; width?: number | string };
+const columns = (versionLabels: string[]): Column[] => [
+  { key: "name", label: "Name" },
+  { key: "status", label: "Status", className: "mid", width: "8.5%" },
+  { key: "cpu", label: "CPU", className: "mid", width: "8.5%" },
+  { key: "memory", label: "Memory", className: "mid", width: "8.5%" },
+  ...(versionLabels.length ? versionLabels : ["Version"]).map((label) => ({ key: null, label, className: "mid", width: "10%" })),
+  { key: "services", label: "Services", className: "mid", width: "6.5%" },
+  { key: "pods", label: "Pods", className: "mid", width: "5.5%" },
+  { key: "issues", label: "Issues", width: "22%" },
+  { key: "checked", label: "Checked", width: "7%" },
 ];
 
-function SortHeader({ col, sort, dir, onSort }: { col: (typeof COLUMNS)[number]; sort: SortKey; dir: SortDir; onSort: (k: SortKey) => void }) {
+function SortHeader({ col, sort, dir, onSort }: { col: Column; sort: SortKey; dir: SortDir; onSort: (k: SortKey) => void }) {
   if (!col.key) return <th className={col.className}>{col.label}</th>;
   const active = sort === col.key;
   const Icon = !active ? ChevronsUpDown : dir === "asc" ? ChevronUp : ChevronDown;
@@ -156,7 +181,15 @@ function SortHeader({ col, sort, dir, onSort }: { col: (typeof COLUMNS)[number];
   );
 }
 
-function VMTable({ vms, sort, dir, onSort, fleetVersion }: { vms: VMSummary[]; sort: SortKey; dir: SortDir; onSort: (k: SortKey) => void; fleetVersion: string | null }) {
+interface ListProps {
+  vms: VMSummary[];
+  fleetVersion: string | null;
+  versionLabels: string[];
+  evictedLimit: number;
+}
+
+function VMTable({ vms, sort, dir, onSort, fleetVersion, versionLabels, evictedLimit }: ListProps & { sort: SortKey; dir: SortDir; onSort: (k: SortKey) => void }) {
+  const COLUMNS = columns(versionLabels);
   return (
     <div className="panel table-wrap" style={{ padding: 0 }}>
       <table className="vm-table">
@@ -185,16 +218,16 @@ function VMTable({ vms, sort, dir, onSort, fleetVersion }: { vms: VMSummary[]; s
                   </a>
                   {sub && <span className="vm-ip">{sub}</span>}
                 </td>
-                <td>
+                <td className="mid">
                   <StatusBadge status={vm.status} title={vm.reason ?? undefined} />
                 </td>
-                <td>{known && vm.metrics_available ? <MiniMeter label="CPU" percent={vm.cpu_percent} /> : <span className="faint" title={known ? "metrics-server not installed" : undefined}>—</span>}</td>
-                <td>{known && vm.metrics_available ? <MiniMeter label="Memory" percent={vm.memory_percent} /> : <span className="faint" title={known ? "metrics-server not installed" : undefined}>—</span>}</td>
-                <td>{vm.main_version ? <VersionTag version={vm.main_version} fleetVersion={fleetVersion} /> : <span className="faint">—</span>}</td>
-                <td className="num big-num">{known ? vm.counts.services : <span className="faint">—</span>}</td>
-                <td className="num big-num">{known ? vm.counts.pods : <span className="faint">—</span>}</td>
+                <td className="mid">{known && vm.metrics_available ? <MiniMeter label="CPU" percent={vm.cpu_percent} /> : <span className="faint" title={known ? "metrics-server not installed" : undefined}>—</span>}</td>
+                <td className="mid">{known && vm.metrics_available ? <MiniMeter label="Memory" percent={vm.memory_percent} /> : <span className="faint" title={known ? "metrics-server not installed" : undefined}>—</span>}</td>
+                <VersionCells vm={vm} labels={versionLabels} fleetVersion={fleetVersion} cell={(l, body) => <td key={l} className="mid">{body}</td>} />
+                <td className="mid big-num">{known ? vm.counts.services : <span className="faint">—</span>}</td>
+                <td className="mid big-num">{known ? vm.counts.pods : <span className="faint">—</span>}</td>
                 <td>
-                  <IssueChips vm={vm} max={3} />
+                  <IssueChips vm={vm} evictedLimit={evictedLimit} max={3} />
                 </td>
                 <td className="small muted" style={{ whiteSpace: "nowrap" }} title={vm.checked_at ?? ""}>
                   {timeAgo(vm.checked_at)}
@@ -210,7 +243,7 @@ function VMTable({ vms, sort, dir, onSort, fleetVersion }: { vms: VMSummary[]; s
 
 /* ---------------------------------------------------------------- grid view */
 
-function VMCard({ vm, fleetVersion }: { vm: VMSummary; fleetVersion: string | null }) {
+function VMCard({ vm, fleetVersion, versionLabels, evictedLimit }: Omit<ListProps, "vms"> & { vm: VMSummary }) {
   const n = vm.counts;
   const known = vm.reachable && vm.node;
   const sub = [vm.subtitle, vm.internal_ip].filter(Boolean).join(" · ");
@@ -238,7 +271,7 @@ function VMCard({ vm, fleetVersion }: { vm: VMSummary; fleetVersion: string | nu
           ) : (
             <div className="small faint">CPU / memory: metrics-server not installed</div>
           )}
-          <IssueChips vm={vm} compact />
+          <IssueChips vm={vm} evictedLimit={evictedLimit} compact />
           <AdviceLine vm={vm} />
         </>
       ) : (
@@ -258,10 +291,17 @@ function VMCard({ vm, fleetVersion }: { vm: VMSummary; fleetVersion: string | nu
 
       {known && (
         <div className="card-stats">
-          <div className="card-stat">
-            <span className="card-stat-label">Version</span>
-            {vm.main_version ? <VersionTag version={vm.main_version} fleetVersion={fleetVersion} /> : <span className="faint">—</span>}
-          </div>
+          <VersionCells
+            vm={vm}
+            labels={versionLabels}
+            fleetVersion={fleetVersion}
+            cell={(l, body) => (
+              <div className="card-stat" key={l}>
+                <span className="card-stat-label">{l}</span>
+                {body}
+              </div>
+            )}
+          />
           <div className="card-stat">
             <span className="card-stat-label">Services</span>
             <span className="card-stat-value">{n.services}</span>
@@ -316,17 +356,18 @@ interface Props {
 }
 
 export function OverviewPage({ overview, onAddVM }: Props) {
-  const changes = usePolling(api.changes, 30_000);
   const [storedFilter, setFilter] = usePersistent<Filter>("vmFilter", "all");
   const filter = isFilter(storedFilter) ? storedFilter : "all"; // ignore values saved by older versions
   const [sort, setSort] = usePersistent<SortKey>("vmSort", "status");
   const [dir, setDir] = usePersistent<SortDir>("vmSortDir", "desc");
   const [view, setView] = usePersistent<View>("vmView", "table");
   const [search, setSearch] = useState("");
-  const [allChanges, setAllChanges] = useState(false);
 
   const vms = overview?.vms ?? [];
   const fleetVersion = useMemo(() => mostCommon(vms.filter((v) => v.reachable && v.node).map((v) => v.main_version)), [vms]);
+  // the key versions the config names (e.g. Software Version, Language Pack Version); every VM has the same labels
+  const versionLabels = useMemo(() => vms.find((v) => v.key_versions.length)?.key_versions.map((k) => k.label) ?? [], [vms]);
+  const evictedLimit = overview?.evicted_unhealthy_count ?? 10;
   const q = search.trim().toLowerCase();
   const shown = useMemo(
     () => sortVMs(vms.filter((v) => matchesFilter(v, filter) && matchesSearch(v, q)), sort, dir),
@@ -362,16 +403,6 @@ export function OverviewPage({ overview, onAddVM }: Props) {
   };
   const sliceFilter = filter.includes(":");
   const sliceLabel = `${STATUS_LABEL[filter.slice(3) as Status]} VMs`;
-  const changeList = changes.data ?? [];
-  // A change opens its VM, and a pod change opens that pod on it. In a cluster of several VMs the change
-  // of a node opens that node's VM; any other change opens the cluster's first VM.
-  const changeLink = (c: Change) => {
-    const inCluster = vms.filter((v) => v.cluster_id === c.cluster_id);
-    const vm = (c.kind === "node" && inCluster.find((v) => v.node === c.name)) || inCluster[0];
-    if (!vm) return undefined;
-    return vmHref(vm, c.kind === "pod" ? c.name : undefined);
-  };
-
   return (
     <>
       <Summary vms={vms} filter={filter} setFilter={setFilter} />
@@ -427,27 +458,14 @@ export function OverviewPage({ overview, onAddVM }: Props) {
             {q ? "No VM matches your search." : filter === "attention" ? "Nothing needs attention: every VM is healthy." : "No VMs in this category."}
           </div>
         ) : view === "table" ? (
-          <VMTable vms={shown} sort={sort} dir={dir} onSort={onSort} fleetVersion={fleetVersion} />
+          <VMTable vms={shown} sort={sort} dir={dir} onSort={onSort} fleetVersion={fleetVersion} versionLabels={versionLabels} evictedLimit={evictedLimit} />
         ) : (
           <div className="grid vms-grid">
             {shown.map((vm) => (
-              <VMCard key={vm.key} vm={vm} fleetVersion={fleetVersion} />
+              <VMCard key={vm.key} vm={vm} fleetVersion={fleetVersion} versionLabels={versionLabels} evictedLimit={evictedLimit} />
             ))}
           </div>
         )}
-      </section>
-
-      <section className="panel">
-        <div className="panel-head">
-          <h2 className="panel-title">Recent changes</h2>
-          {changeList.length > 6 && (
-            <button type="button" className="btn link small" onClick={() => setAllChanges(!allChanges)}>
-              {allChanges ? "Show less" : `Show all ${changeList.length}`}
-            </button>
-          )}
-        </div>
-        {changes.error && <div className="error-box">{changes.error}</div>}
-        <ChangesList changes={allChanges ? changeList : changeList.slice(0, 6)} showCluster linkFor={changeLink} />
       </section>
     </>
   );

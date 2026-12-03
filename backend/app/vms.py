@@ -13,12 +13,14 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
+from .config import Settings
 from .health import classify_service, vm_status, worst
-from .models import ClusterSnapshot, Counts, NodeInfo, ServiceInfo, Status, WarningEvent
+from .models import ClusterSnapshot, Counts, NodeInfo, ServiceInfo, Status, KubeEvent
 from .recommendations import Recommendation
 from .versions import majority, most_common
 
 NO_NODE = "_"  # URL placeholder for a cluster whose nodes are unknown (unreachable / not checked yet)
+DEFAULT_EVICTED_LIMIT = Settings.model_fields["evicted_unhealthy_count"].default
 
 
 class VersionDrift(BaseModel):
@@ -71,7 +73,8 @@ class VMSummary(BaseModel):
 class VMDetail(VMSummary):
     node_info: Optional[NodeInfo] = None
     services: list[ServiceInfo] = Field(default_factory=list)
-    events: list[WarningEvent] = Field(default_factory=list)
+    events: list[KubeEvent] = Field(default_factory=list)
+    namespaces: list[str] = Field(default_factory=list)  # every namespace of its cluster, for the events filter
     partial_errors: list[str] = Field(default_factory=list)
     duration_ms: Optional[int] = None
     fleet_versions: dict[str, str] = Field(default_factory=dict)  # service id -> version most VMs run
@@ -98,7 +101,7 @@ def _services_on(snap: ClusterSnapshot, node: str) -> list[ServiceInfo]:
     return out
 
 
-def _events_on(snap: ClusterSnapshot, node: str, services: list[ServiceInfo]) -> list[WarningEvent]:
+def _events_on(snap: ClusterSnapshot, node: str, services: list[ServiceInfo]) -> list[KubeEvent]:
     if len(snap.nodes) <= 1:
         return snap.events
     pods = {(p.namespace, p.name) for s in services for p in s.pods}
@@ -109,7 +112,7 @@ def _events_on(snap: ClusterSnapshot, node: str, services: list[ServiceInfo]) ->
     ]
 
 
-def _counts(services: list[ServiceInfo], node: Optional[NodeInfo], events: list[WarningEvent]) -> Counts:
+def _counts(services: list[ServiceInfo], node: Optional[NodeInfo], events: list[KubeEvent]) -> Counts:
     pods = [p for s in services for p in s.pods]
     return Counts(
         nodes=1 if node else 0,
@@ -126,20 +129,24 @@ def _counts(services: list[ServiceInfo], node: Optional[NodeInfo], events: list[
     )
 
 
-def _reason(node: Optional[NodeInfo], c: Counts) -> str:
+def _reason(node: Optional[NodeInfo], c: Counts, evicted_limit: int) -> str:
     parts = []
+    too_many_evicted = c.pods_evicted >= evicted_limit
+    if too_many_evicted:  # this alone makes the VM unhealthy, so say it first
+        parts.append(f"{c.pods_evicted} evicted pods ({evicted_limit} or more make a VM unhealthy)")
     if node and node.reason:  # includes notes on a healthy VM, e.g. "Cordoned"
         parts.append(node.reason)
     if c.services_unhealthy:
         parts.append(f"{c.services_unhealthy} service(s) unhealthy")
     if c.services_warning:
         parts.append(f"{c.services_warning} service(s) degraded")
-    if c.pods_evicted:
+    if c.pods_evicted and not too_many_evicted:
         parts.append(f"{c.pods_evicted} evicted pod(s)")
     return ", ".join(parts) or "All healthy"
 
 
-def build_vm(snap: ClusterSnapshot, node: Optional[NodeInfo], detail: bool = False) -> VMSummary | VMDetail:
+def build_vm(snap: ClusterSnapshot, node: Optional[NodeInfo], detail: bool = False,
+             evicted_limit: int = DEFAULT_EVICTED_LIMIT) -> VMSummary | VMDetail:
     single = len(snap.nodes) <= 1
     if node is None:
         name, subtitle = snap.name, None
@@ -171,8 +178,8 @@ def build_vm(snap: ClusterSnapshot, node: Optional[NodeInfo], detail: bool = Fal
     counts = _counts(services, node, events)
     vm = dict(
         common,
-        status=vm_status(worst([node.status] + [s.status for s in services])),
-        reason=_reason(node, counts),
+        status=vm_status(worst([node.status] + [s.status for s in services]), counts.pods_evicted, evicted_limit),
+        reason=_reason(node, counts, evicted_limit),
         internal_ip=node.internal_ip,
         cpu_percent=node.cpu_percent,
         memory_percent=node.memory_percent,
@@ -187,16 +194,18 @@ def build_vm(snap: ClusterSnapshot, node: Optional[NodeInfo], detail: bool = Fal
         node_info=node,
         services=services,
         events=events,
+        namespaces=snap.namespaces,
         partial_errors=snap.partial_errors,
         duration_ms=snap.duration_ms,
         shared_cluster=not single,
     )
 
 
-def vms_of(snap: ClusterSnapshot, detail: bool = False) -> list[VMSummary | VMDetail]:
+def vms_of(snap: ClusterSnapshot, detail: bool = False,
+           evicted_limit: int = DEFAULT_EVICTED_LIMIT) -> list[VMSummary | VMDetail]:
     if not snap.nodes:
-        return [build_vm(snap, None, detail)]
-    return [build_vm(snap, n, detail) for n in snap.nodes]
+        return [build_vm(snap, None, detail, evicted_limit)]
+    return [build_vm(snap, n, detail, evicted_limit) for n in snap.nodes]
 
 
 def fleet_versions(details: list[VMDetail]) -> dict[str, str]:

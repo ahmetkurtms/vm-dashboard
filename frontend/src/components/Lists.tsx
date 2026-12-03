@@ -1,22 +1,22 @@
-import { Server } from "lucide-react";
-import { clockTime, STATUS_LABEL, timeAgo } from "../format";
-import type { Change, Status, WarningEvent } from "../types";
+import { Info, Server } from "lucide-react";
+import { age, clockTime, STATUS_LABEL } from "../format";
+import type { Change, Status, KubeEvent } from "../types";
 import { StatusIcon } from "./StatusBadge";
 
-/** The namespace a warning event belongs to, as a filter key. Node and other cluster-wide events have none. */
+/** The namespace an event belongs to, as a filter key. Node and other cluster-wide events have none. */
 export const NO_NAMESPACE = "~none";
-export const eventNamespace = (e: WarningEvent) => e.namespace || NO_NAMESPACE;
+export const eventNamespace = (e: KubeEvent) => e.namespace || NO_NAMESPACE;
 
-/** Dropdown that narrows warning events to one namespace. */
-export function EventFilter({ events, value, onChange }: { events: WarningEvent[]; value: string; onChange: (v: string) => void }) {
-  const counts = new Map<string, number>();
+/** Dropdown that narrows events to one namespace. Lists every namespace, also those without events. */
+export function EventFilter({ events, namespaces: all, value, onChange }: { events: KubeEvent[]; namespaces: string[]; value: string; onChange: (v: string) => void }) {
+  const counts = new Map<string, number>([...all, NO_NAMESPACE].map((ns) => [ns, 0]));
   for (const e of events) counts.set(eventNamespace(e), (counts.get(eventNamespace(e)) ?? 0) + 1);
-  // most events first; events without a namespace (the node itself) last
+  // most events first, then by name; events without a namespace (the node itself) last
   const namespaces = [...counts.entries()].sort(
     (a, b) => Number(a[0] === NO_NAMESPACE) - Number(b[0] === NO_NAMESPACE) || b[1] - a[1] || a[0].localeCompare(b[0]),
   );
   return (
-    <select className="select" value={value} onChange={(e) => onChange(e.target.value)} aria-label="Filter warning events by namespace">
+    <select className="select" value={value} onChange={(e) => onChange(e.target.value)} aria-label="Filter events by namespace">
       <option value="">All namespaces ({events.length})</option>
       {namespaces.map(([ns, n]) => (
         <option key={ns} value={ns}>
@@ -27,26 +27,70 @@ export function EventFilter({ events, value, onChange }: { events: WarningEvent[
   );
 }
 
-export function EventsList({ events, windowMinutes }: { events: WarningEvent[]; windowMinutes: number }) {
-  if (!events.length) return <p className="muted">No warning events in the last {windowMinutes} minutes.</p>;
+/** Event types to filter by. Kubernetes has Normal and Warning; Critical is a Warning that means something broke. */
+export type EventType = "all" | "Normal" | "Warning" | "Critical";
+const EVENT_TYPES: { value: EventType; label: string }[] = [
+  { value: "all", label: "All types" },
+  { value: "Normal", label: "Normal" },
+  { value: "Warning", label: "Warning" },
+  { value: "Critical", label: "Critical" },
+];
+export const isEventType = (v: unknown): v is EventType => EVENT_TYPES.some((t) => t.value === v);
+export const matchesEventType = (e: KubeEvent, t: EventType) =>
+  t === "all" || (t === "Critical" ? e.critical : e.type === t);
+const eventTypeOf = (e: KubeEvent): Exclude<EventType, "all"> => (e.critical ? "Critical" : e.type);
+
+/** Dropdown that narrows events to one type. Warning includes the critical ones. */
+export function EventTypeFilter({ events, value, onChange }: { events: KubeEvent[]; value: EventType; onChange: (v: EventType) => void }) {
+  return (
+    <select className="select" value={value} onChange={(e) => onChange(e.target.value as EventType)} aria-label="Filter events by type">
+      {EVENT_TYPES.map((t) => (
+        <option key={t.value} value={t.value}>
+          {t.label} ({events.filter((e) => matchesEventType(e, t.value)).length})
+        </option>
+      ))}
+    </select>
+  );
+}
+
+function EventIcon({ e }: { e: KubeEvent }) {
+  if (e.critical) return <StatusIcon status="unhealthy" label="Critical" />;
+  if (e.type === "Warning") return <StatusIcon status="warning" label="Warning" />;
+  return <Info className="status-icon event-normal" size={16} strokeWidth={2.25} aria-label="Normal" role="img" />;
+}
+
+/** Events, newest first, each with its type and how long ago it last happened. */
+export function EventsList({ events, empty, checkedAt }: { events: KubeEvent[]; empty: string; checkedAt: string | null }) {
+  if (!events.length) return <p className="muted">{empty}</p>;
   return (
     <ul className="list scroll">
-      {events.map((e, i) => (
-        <li key={i} className="list-row">
-          <StatusIcon status="warning" />
-          <div className="list-main">
-            <div>
-              <strong>{e.reason}</strong> · {e.object_kind} {e.namespace ? `${e.namespace}/` : ""}
-              {e.object_name}
-              {e.count > 1 && <span className="muted"> ×{e.count}</span>}
+      {events.map((e, i) => {
+        const type = eventTypeOf(e);
+        // a repeated event: over how long it kept happening
+        const span = e.count > 1 && e.first_seen && e.last_seen ? age(e.first_seen, e.last_seen) : null;
+        const when = [
+          e.first_seen && `First seen: ${clockTime(e.first_seen)} (${age(e.first_seen, checkedAt)} before the check)`,
+          e.last_seen && `Last seen: ${clockTime(e.last_seen)}`,
+        ].filter(Boolean).join("\n");
+        return (
+          <li key={i} className="list-row">
+            <EventIcon e={e} />
+            <div className="list-main">
+              <div>
+                <span className={`event-type ${type.toLowerCase()}`}>{type}</span> <strong>{e.reason}</strong> · {e.object_kind}{" "}
+                {e.namespace ? `${e.namespace}/` : ""}
+                {e.object_name}
+                {e.count > 1 && <span className="muted"> ×{e.count}{span && span !== "<1m" ? ` over ${span}` : ""}</span>}
+              </div>
+              <div className="muted small clamp">{e.message}</div>
             </div>
-            <div className="muted small clamp">{e.message}</div>
-          </div>
-          <time className="muted small" dateTime={e.last_seen ?? undefined}>
-            {timeAgo(e.last_seen)}
-          </time>
-        </li>
-      ))}
+            {/* the same age as a pod's: how long before the check it last happened */}
+            <time className="event-age" dateTime={e.last_seen ?? undefined} title={when}>
+              {age(e.last_seen, checkedAt)}
+            </time>
+          </li>
+        );
+      })}
     </ul>
   );
 }

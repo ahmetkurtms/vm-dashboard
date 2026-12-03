@@ -33,7 +33,7 @@ from .models import ClusterSnapshot
 from .store import Store
 
 PROJECT = "simulation"
-NAMESPACE = "auto-cu"  # the project's namespace, as on the real VMs (the VM page shows it by default)
+NAMESPACE = "team-autocu"  # the project's namespace, as on the real VMs (the VM page shows it by default)
 PROJECT_VERSION = "2.4.1"
 REGISTRY = "registry.sim.local/simulation"
 K8S_VERSION = "v1.29.6+k3s1"
@@ -129,6 +129,8 @@ class _Builder:
     def __init__(self, vm: DemoVM, at: datetime, t0: datetime):
         self.vm, self.at, self.t0 = vm, at, t0
         self.raw = RawState(server_version="v1.28.9+k3s1" if vm.name == "sim-vm-07" else K8S_VERSION)
+        # every namespace, as the API lists them: some have no workloads (and no events) at all
+        self.raw.namespaces = sorted({s.namespace for s in SERVICES} | {"default", "kube-public", "kube-node-lease", "cert-manager"})
         self.raw.workloads = {"Deployment": [], "StatefulSet": [], "DaemonSet": [], "CronJob": []}
         self.raw.metrics_available = True
         self.rng = random.Random(f"{vm.name}-{int(at.timestamp()) // 60}")
@@ -257,9 +259,11 @@ class _Builder:
         return rs
 
     def event(self, reason: str, kind: str, name: str, ns: Optional[str], message: str, count: int = 1,
-              minutes_ago: float = 2) -> None:
+              minutes_ago: float = 2, type: str = "Warning") -> None:
+        if minutes_ago > 60:  # Kubernetes drops events after about an hour
+            return
         self.raw.events.append({
-            "type": "Warning", "reason": reason, "message": message, "count": count,
+            "type": type, "reason": reason, "message": message, "count": count,
             "lastTimestamp": _iso(self.at - timedelta(minutes=minutes_ago)),
             "involvedObject": {"kind": kind, "name": name, "namespace": ns},
             "metadata": {"namespace": ns or "default", "name": f"{name}.{_h(reason + name, 8)}"},
@@ -355,6 +359,9 @@ def build_raw(vm: DemoVM, at: datetime, t0: datetime) -> RawState:
 
             if new_version:
                 new_rs = b.replicaset(s, new_version)
+                b.event("ScalingReplicaSet", "Deployment", s.name, s.namespace,
+                        f"Scaled up replica set {new_rs} to 1", minutes_ago=b.since(60 if s.name == "physics-engine" else 20),
+                        type="Normal")
                 pod_name = f"{new_rs}-{_h(v + new_rs, 5)}"
                 if s.name == "physics-engine":
                     n = 1 + int(b.since(60) / 5)
@@ -389,10 +396,12 @@ def build_raw(vm: DemoVM, at: datetime, t0: datetime) -> RawState:
                         "0/1 nodes are available: 1 node(s) had untolerated taint {node.kubernetes.io/memory-pressure: }.",
                         count=int(b.since(60) / 5) + 1, minutes_ago=1)
             if v == "sim-vm-05" and s.name == "entity-tracker" and b.active(240):
-                b.pod(s, f"{rs}-{_h(f'evicted{v}', 5)}", ("ReplicaSet", rs), version, steady, phase="Failed",
-                      status_reason="Evicted", ready=False,
-                      message="The node was low on resource: ephemeral-storage. Threshold quantity: 4Gi, available: 3112Mi. "
-                              f"Container {s.name} was using 6Gi, request is 0, has larger consumption of ephemeral-storage.")
+                # evictions pile up while the disk stays full: one more every 20 min, up to 12
+                for i in range(min(12, 1 + int(b.since(240) / 20))):
+                    b.pod(s, f"{rs}-{_h(f'evicted{v}{i or ""}', 5)}", ("ReplicaSet", rs), version, steady, phase="Failed",
+                          status_reason="Evicted", ready=False,
+                          message="The node was low on resource: ephemeral-storage. Threshold quantity: 4Gi, available: 3112Mi. "
+                                  f"Container {s.name} was using 6Gi, request is 0, has larger consumption of ephemeral-storage.")
 
         elif s.kind == "StatefulSet":
             b.workload(s, version)
@@ -426,12 +435,23 @@ def build_raw(vm: DemoVM, at: datetime, t0: datetime) -> RawState:
                       phase="Failed" if failed else "Succeeded", ready=False,
                       terminated=("Error", 1) if failed else ("Completed", 0),
                       message="Job has reached the specified backoff limit" if failed else None)
+                pod = f"{job}-{_h(job + v, 5)}"
+                ago = (b.at - run).total_seconds() / 60
+                b.event("SuccessfulCreate", "Job", job, s.namespace, f"Created pod: {pod}", minutes_ago=ago, type="Normal")
+                b.event("Scheduled", "Pod", pod, s.namespace, f"Successfully assigned {s.namespace}/{pod} to {v}",
+                        minutes_ago=ago, type="Normal")
+                b.event("Pulled", "Pod", pod, s.namespace,
+                        f'Container image "{b.image(s, version)}" already present on machine', minutes_ago=ago, type="Normal")
+                b.event("Started", "Pod", pod, s.namespace, f"Started container {s.name}", minutes_ago=ago, type="Normal")
+                if not failed:
+                    b.event("Completed", "Job", job, s.namespace, "Job completed", minutes_ago=max(0.5, ago - 1), type="Normal")
                 if failed:
                     b.event("BackoffLimitExceeded", "Job", job, s.namespace, "Job has reached the specified backoff limit",
                             minutes_ago=min(10, max(0.5, (b.at - run).total_seconds() / 60 - 2)))
 
     if v == "sim-vm-10" and b.active(90):
-        b.event("NodeNotSchedulable", "Node", v, None, f"Node {v} status is now: NodeNotSchedulable", minutes_ago=1)
+        b.event("NodeNotSchedulable", "Node", v, None, f"Node {v} status is now: NodeNotSchedulable", minutes_ago=1,
+                type="Normal")
     return b.finish()
 
 

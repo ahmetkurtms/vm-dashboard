@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, usePolling } from "../api";
 import type { Slice } from "../components/Donut";
 import { ImagesTable } from "../components/ImagesTable";
-import { ChangesList, EventFilter, eventNamespace, EventsList } from "../components/Lists";
+import { ChangesList, EventFilter, eventNamespace, NO_NAMESPACE, EventsList, EventTypeFilter, isEventType, matchesEventType, type EventType } from "../components/Lists";
 import { PodDrawer } from "../components/PodDrawer";
 import { adviceForPod, flatten, podForAdvice, vmAdvice, VMAdviceDrawer } from "../components/Recommendations";
 import { ServiceBox } from "../components/ServiceBox";
@@ -19,13 +19,12 @@ interface Props {
   node: string;
   openPod?: string | null; // "namespace/name" from the URL: open that pod's side panel
   defaultNamespace: string; // shown first when this VM has it (config: default_namespace)
-  intervalMinutes: number;
   refreshKey: number;
 }
 
 type SortMode = "problems" | "name";
 
-export function VMView({ clusterId, node, openPod, defaultNamespace, intervalMinutes, refreshKey }: Props) {
+export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey }: Props) {
   const detail = usePolling(() => api.vm(clusterId, node), 30_000, [clusterId, node, refreshKey]);
   const changes = usePolling(() => api.clusterChanges(clusterId), 30_000, [clusterId, refreshKey]);
   const [storedOnlyProblems, setOnlyProblems] = usePersistent<boolean>("onlyProblems", false);
@@ -39,6 +38,8 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, intervalMin
   const [selected, setSelected] = useState<PodInfo | null>(null);
   const [vmAdviceOpen, setVmAdviceOpen] = useState(false);
   const [eventFilter, setEventFilter] = useState(""); // "" = all, else one namespace (eventNamespace)
+  const [storedEventType, setEventType] = usePersistent<EventType>("eventType", "all");
+  const eventType = isEventType(storedEventType) ? storedEventType : "all";
 
   // ignore the previous VM's data while switching
   const vm = detail.data && detail.data.cluster_id === clusterId && (detail.data.node ?? "_") === node ? detail.data : null;
@@ -110,9 +111,16 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, intervalMin
     : undefined;
   const selectedAdvice = selected ? adviceForPod(vm.recommendations, selected, selectedService?.id) : [];
   const vmRecs = vmAdvice(vm.recommendations);
-  // a namespace that no longer has events (next check, or another VM) falls back to all events
-  const eventFilterValue = eventFilter && vm.events.some((e) => eventNamespace(e) === eventFilter) ? eventFilter : "";
-  const shownEvents = eventFilterValue ? vm.events.filter((e) => eventNamespace(e) === eventFilterValue) : vm.events;
+  // a namespace that no longer exists (or another VM's) falls back to all events; an empty one stays chosen
+  const eventFilterValue =
+    eventFilter && (eventFilter === NO_NAMESPACE || vm.namespaces.includes(eventFilter) || vm.events.some((e) => eventNamespace(e) === eventFilter))
+      ? eventFilter
+      : "";
+  const inNamespace = eventFilterValue ? vm.events.filter((e) => eventNamespace(e) === eventFilterValue) : vm.events;
+  const shownEvents = inNamespace.filter((e) => matchesEventType(e, eventType));
+  const noEvents = !vm.events.length
+    ? "No events. Kubernetes keeps events for about an hour."
+    : eventType === "all" ? "No events in this namespace." : `No ${eventType.toLowerCase()} events${eventFilterValue ? " in this namespace" : ""}.`;
   // a service's "What to do" opens the side panel of a pod the advice is about
   const openAdvice = (s: ServiceInfo, advice: Recommendation) => {
     const pod = podForAdvice(s.pods, advice);
@@ -287,11 +295,16 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, intervalMin
         <div className="panel">
           <div className="panel-head">
             <h2 className="panel-title">
-              Warning events <span className="faint" style={{ fontWeight: 400 }}>· last {intervalMinutes} min</span>
+              Events <span className="faint" style={{ fontWeight: 400 }}>· newest first</span>
             </h2>
-            {vm.events.length > 0 && <EventFilter events={vm.events} value={eventFilterValue} onChange={setEventFilter} />}
+            {vm.events.length > 0 && (
+              <div className="toolbar">
+                <EventTypeFilter events={inNamespace} value={eventType} onChange={setEventType} />
+                <EventFilter events={vm.events} namespaces={vm.namespaces} value={eventFilterValue} onChange={setEventFilter} />
+              </div>
+            )}
           </div>
-          <EventsList events={shownEvents} windowMinutes={intervalMinutes} />
+          <EventsList events={shownEvents} empty={noEvents} checkedAt={vm.checked_at} />
         </div>
         <div className="panel">
           <div className="panel-head">

@@ -91,13 +91,16 @@ export interface NodeInfo {
   pod_count: number;
 }
 
-export interface WarningEvent {
+export interface KubeEvent {
+  type: "Normal" | "Warning";
+  critical: boolean; // a Warning whose reason means something broke
   namespace: string | null;
   object_kind: string | null;
   object_name: string | null;
   reason: string | null;
   message: string | null;
   count: number;
+  first_seen: string | null;
   last_seen: string | null;
 }
 
@@ -132,7 +135,7 @@ export interface ClusterSnapshot {
   counts: Counts;
   nodes: NodeInfo[];
   services: ServiceInfo[];
-  events: WarningEvent[];
+  events: KubeEvent[];
 }
 
 export interface KeyVersion {
@@ -209,7 +212,8 @@ export interface Recommendation {
 export interface VMDetail extends VMSummary {
   node_info: NodeInfo | null;
   services: ServiceInfo[];
-  events: WarningEvent[];
+  events: KubeEvent[];
+  namespaces: string[]; // every namespace of its cluster, also those without events
   partial_errors: string[];
   duration_ms: number | null;
   fleet_versions: Record<string, string>; // service id -> version most VMs run
@@ -223,6 +227,7 @@ export interface Overview {
   demo: boolean;
   interval_minutes: number;
   default_namespace: string; // the VM page's service list starts on this namespace when the VM has it
+  evicted_unhealthy_count: number; // a VM with this many evicted pods or more is Unhealthy
   last_run_at: string | null;
   next_run_at: string | null;
   running: boolean;
@@ -289,6 +294,7 @@ export interface EditableSettings {
   auth_plugin_timeout_seconds: number;
   pending_grace_minutes: number;
   usage_warning_percent: number;
+  evicted_unhealthy_count: number;
   max_parallel_clusters: number;
   exclude_namespaces: string[];
   display_names: Record<string, string>;

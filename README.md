@@ -5,8 +5,8 @@ Kubernetes desktop client. It reads ordinary kubeconfig files and runs a read-on
 15 minutes.
 
 - **Main page:** pie charts of VM health and of pod status across all VMs (click a slice to filter), then
-  every VM as a sortable table or as cards: status, CPU/memory, the project version it runs, services, pods
-  and its issues (unhealthy/degraded services, **evicted** pods, node pressure). A VM is flagged when it runs a
+  every VM as a sortable table or as cards: status, CPU/memory, its **Software Version** and **Language
+  Pack Version** (the same `key_versions` as the VM page), services, pods and its issues (unhealthy/degraded services, **evicted** pods, node pressure). A VM is flagged when it runs a
   service at a different version from most other VMs; when there is no majority (for example 2 VMs on 2
   versions) nothing is flagged, since no VM is the odd one out. A sidebar lists all VMs, worst first, and the
   app follows the system light/dark theme or one you pick.
@@ -18,9 +18,11 @@ Kubernetes desktop client. It reads ordinary kubeconfig files and runs a read-on
     every pod of that service inside, coloured by health. Evicted pods are purple with a dashed border.
     A box is flagged when its version differs from most VMs, or when its pods run different versions
     (for example a rollout that is stuck).
-  - **Warning events** from the last check window (a dropdown filters them by namespace), and **recent changes** (for example "pod X
-    evicted at 14:15"). Click a change to open that pod's details; on the main page, a change opens its VM (and
-    the pod, for a pod change).
+  - **Events:** every event Kubernetes still holds (it keeps them for about an hour), newest first, each with
+    how long ago it happened. One dropdown filters by type: **Normal**, **Warning**, **Critical** (a warning
+    whose reason means something broke, such as BackOff, Failed, FailedScheduling, OOMKilling, Evicted or
+    NodeNotReady) or all; another by namespace.
+  - **Recent changes** (for example "pod X evicted at 14:15"). Click a change to open that pod's details.
   - Each service shows whether the VM **pulled the image** and the digest it pulled. The **Images** view
     (next to List and Cards) lists every service's image, pulled digest, pull status, and whether other VMs
     pulled the same build.
@@ -33,8 +35,8 @@ Kubernetes desktop client. It reads ordinary kubeconfig files and runs a read-on
   away (no restart) and are written into `config.yaml`, keeping its comments. Kubeconfig paths and
   `extra_path` are shown but can only be changed in the file, because they decide which login programs run.
 - **Add VM:** pick VMs from Navify's list of edge clusters, or upload or paste a kubeconfig.
-- **History:** every check is kept in SQLite (`data/dashboard.db`) for 7 days; the recent changes lists come
-  from it.
+- **History:** every check is kept in SQLite (`data/dashboard.db`) for 7 days; each VM page's recent changes
+  come from it.
 
 It runs locally and listens on `127.0.0.1` only. Kubeconfig contents never leave the backend.
 
@@ -166,12 +168,13 @@ Copy `config.example.yaml` to `config.yaml`. Every setting is optional.
 | `display_names` | – | Friendlier names, keyed by cluster id or context name. These override names set in the app |
 | `pending_grace_minutes` | 5 | A pod Pending for longer than this is flagged |
 | `usage_warning_percent` | 90 | A VM above this CPU or memory % is flagged |
+| `evicted_unhealthy_count` | 10 | A VM with this many evicted pods or more is Unhealthy |
 | `navify_api_url` | `https://api.eu1-dev.anywhere.navify.com` | The Navify API used by **+ Add VM › From Navify** |
 | `navify_oidc_issuer_url`, `navify_oidc_client_id` | `…/auth`, `edge-k8s-api` | The login used to sign in to that API (through kubelogin) |
 | `navify_name_filters` | `ch-vm-`, `tr-ist-` | Only Navify edges whose name contains one of these are listed |
 | `navify_timeout_seconds` | 600 | How long to wait for Navify to build one kubeconfig |
 | `recommendations_file` | `recommendations.yaml` | The advice shown under What to do |
-| `default_namespace` | `auto-cu` | The namespace the VM page's service list starts on. A VM without it starts on all namespaces |
+| `default_namespace` | `team-autocu` | The namespace the VM page's service list starts on. A VM without it starts on all namespaces |
 | `key_versions` | Software Version: `automation-system-management`, Language Pack Version: `static-content-server` | Versions shown at the top of each VM page: a label and the service (by name) whose version it is. Flagged in amber when most VMs run another version |
 
 The kubeconfig list is re-read on every check, so a new file in `kubeconfigs/` shows up at the next
@@ -188,6 +191,7 @@ check. You still need to restart the app after changing `config.yaml`.
 
 A VM's (and cluster's) own status is only **Healthy**, **Unhealthy** or **Unreachable**. Warnings and evicted
 pods on it don't change that status: they show in its Issues column and put it under *Needs attention*.
+The exception: a VM with `evicted_unhealthy_count` (default 10) evicted pods or more is **Unhealthy**.
 
 - **CronJobs and Jobs** are judged by their newest pod, so an old failed run doesn't stay red forever.
 - **Versions** come from the main container's image tag, as OpenLens shows it

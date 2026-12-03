@@ -10,7 +10,7 @@ from app.config import REPO_ROOT, Settings
 from app.grouping import group_services
 from app.health import classify_node, classify_pod
 from app.main import create_app
-from app.models import WarningEvent
+from app.models import KubeEvent
 from app.recommendations import Catalog, VMContext, count_all, load_rules, recommend
 
 from .factories import NOW, node, pod
@@ -98,7 +98,7 @@ def test_image_pull_advice_uses_the_registry_answer_from_events():
     waiting = {"waiting": {"reason": "ImagePullBackOff", "message": 'Back-off pulling image "r/x:9"'}}
     p = pod("x-1", ns="ns", phase="Pending", owner=None, containers=[{"name": "app", "ready": False, "restartCount": 0, "state": waiting}])
     p["spec"]["containers"][0]["image"] = "r/x:9"
-    ev = WarningEvent(namespace="ns", object_kind="Pod", object_name="x-1", reason="Failed",
+    ev = KubeEvent(namespace="ns", object_kind="Pod", object_name="x-1", reason="Failed",
                       message='Failed to pull image "r/x:9": 401 Unauthorized')
     ctx = vm_context([p], node("vm1"), events=[ev])
     [rec] = recommend(ctx, RULES)

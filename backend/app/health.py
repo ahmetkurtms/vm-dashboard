@@ -33,9 +33,12 @@ def worst(statuses: Iterable[str], default: str = "healthy") -> str:
     return result
 
 
-def vm_status(status: str) -> str:
+def vm_status(status: str, evicted: int = 0, evicted_limit: Optional[int] = None) -> str:
     """A VM (or cluster) is only Healthy, Unhealthy or Unreachable (or not checked yet). Warnings and
-    evicted pods on it are shown as issues, not as its status."""
+    evicted pods on it are shown as issues, not as its status, unless it has `evicted_limit` evicted pods
+    or more: then it is Unhealthy."""
+    if evicted_limit and evicted >= evicted_limit and SEVERITY.get(status, 0) < SEVERITY["unhealthy"]:
+        return "unhealthy"
     return "healthy" if status in ("warning", "evicted") else status
 
 

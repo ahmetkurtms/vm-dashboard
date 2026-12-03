@@ -43,13 +43,13 @@ def test_demo_fleet_scenarios():
 
     # drift: vm-04 runs a different physics-engine, vm-07 an older project everywhere
     assert [(d.service, d.version, d.usual) for d in vms["sim-vm-04"].version_drift] == [
-        ("auto-cu/physics-engine", "2.5.0-rc1", "2.4.1")]
+        ("team-autocu/physics-engine", "2.5.0-rc1", "2.4.1")]
     assert vms["sim-vm-07"].main_version == "2.3.8" and len(vms["sim-vm-07"].version_drift) == 15
     assert vms["sim-vm-01"].version_drift == []
 
     # images: vm-02 pulled another build of terrain-service under the same tag; vm-08 cannot pull
     [d] = vms["sim-vm-02"].version_drift
-    assert (d.service, d.kind, d.version) == ("auto-cu/terrain-service", "build", "2.4.1")
+    assert (d.service, d.kind, d.version) == ("team-autocu/terrain-service", "build", "2.4.1")
     assert d.digest and d.usual_digest and d.digest != d.usual_digest
     comms = next(s for s in vms["sim-vm-08"].services if s.name == "comms-gateway")
     assert comms.pods_pull_failed == 1 and comms.pods_pulled >= 1
@@ -84,7 +84,7 @@ def test_demo_api(tmp_path):
         assert ov["demo"] is True and len(ov["vms"]) == 10
         assert "services" not in ov["vms"][0]
         vm = api.get("/api/vms/sim-vm-04/sim-vm-04").json()
-        assert vm["fleet_versions"]["auto-cu/Deployment/physics-engine"] == "2.4.1"
+        assert vm["fleet_versions"]["team-autocu/Deployment/physics-engine"] == "2.4.1"
         assert len(api.get("/api/clusters/sim-vm-03/history").json()) >= 95  # 24 h of 15-min checks
         assert any(c["new_status"] == "evicted" for c in api.get("/api/clusters/sim-vm-03/changes").json())
         assert api.post("/api/refresh").json() == {"checked": 10}
@@ -106,3 +106,39 @@ def test_key_versions(tmp_path):
         assert [k["found"] for k in down] == [False, False]
         # the overview carries them too
         assert all(len(v["key_versions"]) == 2 for v in api.get("/api/overview").json()["vms"])
+
+
+def _vm_with_evicted(n: int, limit: int = 10):
+    raw = [pod("web-a", owner=("ReplicaSet", "web-1"), node="vm1")] + [
+        pod(f"web-ev{i}", owner=("ReplicaSet", "web-1"), node="vm1", phase="Failed", reason="Evicted", containers=[])
+        for i in range(n)
+    ]
+    snap = ClusterSnapshot(
+        id="c", name="vm1", context="c", checked_at=NOW.isoformat(), status="healthy", reachable=True,
+        nodes=[classify_node(node("vm1"))], services=group_services([(p, classify_pod(p, now=NOW)) for p in raw], {}, {}),
+    )
+    [vm] = vms_of(snap, evicted_limit=limit)
+    return vm
+
+
+def test_ten_evicted_pods_make_a_vm_unhealthy():
+    assert _vm_with_evicted(9).status == "healthy"  # still only an issue
+    vm = _vm_with_evicted(10)
+    assert vm.status == "unhealthy" and vm.reason.startswith("10 evicted pods (10 or more make a VM unhealthy)")
+    assert _vm_with_evicted(3, limit=3).status == "unhealthy"  # the limit is a setting
+
+
+def test_demo_events_have_every_type():
+    vms = _demo_vms()
+    assert vms["sim-vm-05"].counts.pods_evicted == 12 and vms["sim-vm-05"].status == "unhealthy"
+    events = [e for vm in vms.values() for e in vm.events]
+    assert {e.type for e in events} == {"Normal", "Warning"}
+    assert any(e.critical for e in events) and not any(e.critical and e.type == "Normal" for e in events)
+    assert all(e.last_seen for e in events)
+    # every namespace is listed for the events filter, also those with no workloads or events
+    vm01 = vms["sim-vm-01"]
+    assert {"team-autocu", "kube-system", "default", "kube-node-lease"} <= set(vm01.namespaces)
+    assert "default" not in {e.namespace for e in vm01.events}
+    for vm in vms.values():  # newest first
+        seen = [e.last_seen for e in vm.events]
+        assert seen == sorted(seen, reverse=True)

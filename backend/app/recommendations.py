@@ -25,7 +25,7 @@ import yaml
 from pydantic import BaseModel, Field, ValidationError
 
 from .health import parse_quantity
-from .models import NodeInfo, PodInfo, ServiceInfo, WarningEvent
+from .models import NodeInfo, PodInfo, ServiceInfo, KubeEvent
 
 log = logging.getLogger(__name__)
 
@@ -269,7 +269,7 @@ class VMContext(BaseModel):
     services: list[ServiceInfo] = Field(default_factory=list)
     fleet_versions: dict[str, str] = Field(default_factory=dict)
     fleet_digests: dict[str, str] = Field(default_factory=dict)
-    events: list[WarningEvent] = Field(default_factory=list)
+    events: list[KubeEvent] = Field(default_factory=list)
 
 
 def recommend(vm: VMContext, rules: list[RuleSpec], usage_warning_percent: float = 90) -> list[Recommendation]:
@@ -297,9 +297,9 @@ def recommend(vm: VMContext, rules: list[RuleSpec], usage_warning_percent: float
         **_eviction_vars([p for p in pods_all if p.status == "evicted"]),
     }
     svc_of = {(p.namespace, p.name): s for s in vm.services for p in s.pods}
-    pod_events: dict[tuple[str, str], list[WarningEvent]] = {}
+    pod_events: dict[tuple[str, str], list[KubeEvent]] = {}
     for e in sorted(vm.events, key=lambda e: e.last_seen or "", reverse=True):  # newest first
-        if e.object_kind == "Pod" and e.object_name:
+        if e.type == "Warning" and e.object_kind == "Pod" and e.object_name:
             pod_events.setdefault((e.namespace or "", e.object_name), []).append(e)
 
     # (rule, group key) -> matched targets

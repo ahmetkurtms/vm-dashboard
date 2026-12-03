@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Callable, Optional
@@ -21,7 +22,7 @@ from .clusters import AuthPluginError, ClusterRef
 from .config import Settings
 from .grouping import build_owner_index, group_services
 from .health import classify_node, classify_pod, cpu_millicores, parse_quantity, parse_time, utcnow, vm_status, worst
-from .models import ClusterSnapshot, Counts, NodeInfo, ServiceInfo, WarningEvent
+from .models import ClusterSnapshot, Counts, NodeInfo, ServiceInfo, KubeEvent
 
 log = logging.getLogger(__name__)
 
@@ -43,6 +44,7 @@ class RawState:
     jobs: list[dict] = field(default_factory=list)
     workloads: dict[str, list[dict]] = field(default_factory=dict)  # Deployment/StatefulSet/DaemonSet/CronJob
     events: list[dict] = field(default_factory=list)
+    namespaces: list[str] = field(default_factory=list)  # every namespace, also those with nothing in them
     node_usage: dict[str, dict] = field(default_factory=dict)  # node name -> metrics.k8s.io NodeMetrics
     pod_usage: dict[tuple[str, str], tuple[float, float]] = field(default_factory=dict)  # (ns, pod) -> (mCPU, bytes)
     metrics_available: bool = False
@@ -132,7 +134,11 @@ def fetch_raw(ref: ClusterRef, settings: Settings) -> RawState:
             "DaemonSet": optional("daemonsets", r.apps.list_daemon_set_for_all_namespaces),
             "CronJob": optional("cronjobs", r.batch.list_cron_job_for_all_namespaces),
         }
-        raw.events = optional("events", r.core.list_event_for_all_namespaces, field_selector="type=Warning")
+        raw.events = optional("events", r.core.list_event_for_all_namespaces)  # every type: Normal and Warning
+        try:  # not an error when not allowed: the namespaces of the pods and events are used instead
+            raw.namespaces = [(n.get("metadata") or {}).get("name", "") for n in r.items(r.core.list_namespace)]
+        except Exception as e:
+            log.debug("%s: cannot list namespaces: %s", ref.id, _err(e))
 
         # 3. Metrics (metrics-server); missing is normal on some clusters.
         try:
@@ -193,9 +199,11 @@ def build_snapshot(snap: ClusterSnapshot, raw: RawState, settings: Settings, pre
     workloads = {kind: list(filter(keep, items)) for kind, items in raw.workloads.items()}
     owner_index = build_owner_index(list(filter(keep, raw.replicasets)), list(filter(keep, raw.jobs)))
     services: list[ServiceInfo] = group_services(classified, owner_index, workloads)
-    events = _recent_events(list(filter(keep, raw.events)), now, settings.interval_minutes)
+    events = _events(list(filter(keep, raw.events)), now)
 
     snap.nodes, snap.services, snap.events = nodes, services, events
+    seen = set(raw.namespaces) | {s.namespace for s in services} | {e.namespace for e in events if e.namespace}
+    snap.namespaces = sorted(n for n in seen if n and n not in excluded)
     all_pods = [p for _, p in classified]
     snap.counts = Counts(
         nodes=len(nodes),
@@ -208,14 +216,20 @@ def build_snapshot(snap: ClusterSnapshot, raw: RawState, settings: Settings, pre
         pods_unhealthy=sum(p.status == "unhealthy" for p in all_pods),
         pods_warning=sum(p.status == "warning" for p in all_pods),
         pods_evicted=sum(p.status == "evicted" for p in all_pods),
-        warning_events=len(events),
+        warning_events=sum(e.type == "Warning" for e in events),
     )
-    snap.status = vm_status(worst([n.status for n in nodes] + [s.status for s in services]))
-    snap.reason = cluster_reason(snap.counts)
+    # the cluster is as bad as its worst VM, so count evicted pods per VM (node)
+    most_evicted = max(Counter(p.node for p in all_pods if p.status == "evicted").values(), default=0)
+    snap.status = vm_status(worst([n.status for n in nodes] + [s.status for s in services]),
+                            most_evicted, settings.evicted_unhealthy_count)
+    snap.reason = cluster_reason(snap.counts, most_evicted >= settings.evicted_unhealthy_count,
+                                 settings.evicted_unhealthy_count)
 
 
-def cluster_reason(c: Counts) -> str:
+def cluster_reason(c: Counts, too_many_evicted: bool = False, evicted_limit: int = 0) -> str:
     parts = []
+    if too_many_evicted:  # this alone makes it unhealthy, so say it first
+        parts.append(f"{c.pods_evicted} evicted pods ({evicted_limit} or more on a VM make it unhealthy)")
     if c.nodes_unhealthy:
         parts.append(f"{c.nodes_unhealthy} VM(s) down")
     if c.services_unhealthy:
@@ -224,39 +238,54 @@ def cluster_reason(c: Counts) -> str:
         parts.append(f"{c.nodes_warning} VM(s) with warnings")
     if c.services_warning:
         parts.append(f"{c.services_warning} service(s) degraded")
-    if c.pods_evicted:
+    if c.pods_evicted and not too_many_evicted:
         parts.append(f"{c.pods_evicted} evicted pod(s)")
     return ", ".join(parts) or "All healthy"
 
 
-def _recent_events(raw_events: list[dict], now: datetime, window_minutes: float) -> list[WarningEvent]:
-    since = now - timedelta(minutes=window_minutes)
+# Warning reasons that mean something broke rather than a hiccup (a single failed probe, a slow pull...).
+CRITICAL_EVENT_REASONS = {
+    "BackOff", "Failed", "FailedScheduling", "FailedMount", "FailedAttachVolume", "FailedCreatePodSandBox",
+    "FailedCreatePodContainer", "FailedKillPod", "FailedCreate", "FailedPostStartHook", "FailedPreStopHook",
+    "OOMKilling", "SystemOOM", "Evicted", "EvictionThresholdMet", "NodeNotReady", "NodeHasDiskPressure",
+    "NodeHasInsufficientMemory", "NodeHasInsufficientPID", "FreeDiskSpaceFailed", "ImageGCFailed",
+    "ContainerGCFailed", "BackoffLimitExceeded", "DeadlineExceeded", "ErrImageNeverPull", "InspectFailed",
+    "NetworkNotReady", "Rebooted", "FailedNodeAllocatableEnforcement",
+}
+CLUSTER_SCOPED = {"Node", "Namespace", "PersistentVolume", "ClusterRole", "ClusterRoleBinding", "StorageClass"}
+MAX_EVENTS = 500  # newest first; Kubernetes itself keeps events for about an hour
+
+
+def _events(raw_events: list[dict], now: datetime) -> list[KubeEvent]:
+    """Every event Kubernetes still holds (Normal and Warning), newest first."""
     out: list[tuple] = []
     for e in raw_events:
         meta = e.get("metadata") or {}
-        ts = (
-            e.get("lastTimestamp")
-            or (e.get("series") or {}).get("lastObservedTime")
-            or e.get("eventTime")
-            or meta.get("creationTimestamp")
-        )
-        t = parse_time(ts)
-        if t is None or t < since or t > now + timedelta(minutes=1):
+        series = e.get("series") or {}
+        t = parse_time(e.get("lastTimestamp") or series.get("lastObservedTime") or e.get("eventTime")
+                       or meta.get("creationTimestamp"))
+        if t is None or t > now + timedelta(minutes=1):
             continue
-        obj = e.get("involvedObject") or {}
+        first = parse_time(e.get("firstTimestamp") or e.get("eventTime") or meta.get("creationTimestamp"))
+        obj = e.get("involvedObject") or e.get("regarding") or {}
+        kind = "Warning" if e.get("type") == "Warning" else "Normal"
+        reason = e.get("reason")
         out.append(
             (
                 t,
-                WarningEvent(
-                    namespace=obj.get("namespace") or meta.get("namespace"),
+                KubeEvent(
+                    type=kind,
+                    critical=kind == "Warning" and reason in CRITICAL_EVENT_REASONS,
+                    namespace=None if obj.get("kind") in CLUSTER_SCOPED else obj.get("namespace") or meta.get("namespace"),
                     object_kind=obj.get("kind"),
                     object_name=obj.get("name"),
-                    reason=e.get("reason"),
-                    message=e.get("message"),
-                    count=int(e.get("count") or (e.get("series") or {}).get("count") or 1),
+                    reason=reason,
+                    message=e.get("message") or e.get("note"),
+                    count=int(e.get("count") or series.get("count") or 1),
+                    first_seen=first.isoformat(timespec="seconds") if first and first <= t else None,
                     last_seen=t.isoformat(timespec="seconds"),
                 ),
             )
         )
     out.sort(key=lambda x: x[0], reverse=True)
-    return [ev for _, ev in out[:200]]
+    return [ev for _, ev in out[:MAX_EVENTS]]
