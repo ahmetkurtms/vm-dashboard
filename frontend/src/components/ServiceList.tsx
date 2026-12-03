@@ -71,8 +71,8 @@ export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, 
               mixed && `pods on ${s.pod_versions.map(ver).join(", ")}`,
               s.pods_pull_failed > 0 && `image pull failed on ${s.pods_pull_failed} pod(s)`,
               buildDrift && `different image build than most VMs (they have ${shortDigest(usualDigest)})`,
-              s.mixed_builds && `${s.image_digests.length} image builds on one version`,
-            ].filter(Boolean) as string[];
+              s.mixed_builds && s.builds_note,
+            ].filter((n, i, all): n is string => !!n && all.indexOf(n) === i); // the builds note may also be the reason
             const flagged = drift || mixed || buildDrift || s.mixed_builds;
             return (
               <Fragment key={s.id}>

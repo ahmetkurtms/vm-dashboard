@@ -20,7 +20,7 @@ from kubernetes.client.exceptions import ApiException
 from .clusters import AuthPluginError, ClusterRef
 from .config import Settings
 from .grouping import build_owner_index, group_services
-from .health import classify_node, classify_pod, cpu_millicores, parse_quantity, parse_time, utcnow, worst
+from .health import classify_node, classify_pod, cpu_millicores, parse_quantity, parse_time, utcnow, vm_status, worst
 from .models import ClusterSnapshot, Counts, NodeInfo, ServiceInfo, WarningEvent
 
 log = logging.getLogger(__name__)
@@ -210,7 +210,7 @@ def build_snapshot(snap: ClusterSnapshot, raw: RawState, settings: Settings, pre
         pods_evicted=sum(p.status == "evicted" for p in all_pods),
         warning_events=len(events),
     )
-    snap.status = worst([n.status for n in nodes] + [s.status for s in services])
+    snap.status = vm_status(worst([n.status for n in nodes] + [s.status for s in services]))
     snap.reason = cluster_reason(snap.counts)
 
 

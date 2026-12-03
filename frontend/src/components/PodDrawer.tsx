@@ -1,6 +1,6 @@
 import { Check, Minus, X } from "lucide-react";
 import { useEffect } from "react";
-import { IMAGE_LABEL, IMAGE_TONE, age, bytes, clockTime, cores, ver } from "../format";
+import { IMAGE_LABEL, IMAGE_TONE, age, bytes, clockTime, cores, shortDigest, ver } from "../format";
 import type { PodInfo, ServiceInfo } from "../types";
 import { AdviceSection, type PodAdvice } from "./Recommendations";
 import { StatusBadge, StatusIcon } from "./StatusBadge";
@@ -103,7 +103,10 @@ export function PodDrawer({ pod, service, advice, adviceError, checkedAt, onClos
         ))}
         {service && pod.image_digest && service.image_digest && pod.image_digest !== service.image_digest && (
           <p className="message box-warning small">
-            This pod runs a different image build than most pods of {service.name} ({service.image_digest}).
+            This pod runs a different image than most pods of {service.name}, though they have the same tag. This pod
+            has <span className="mono">{shortDigest(pod.image_digest)}</span>, the others{" "}
+            <span className="mono">{shortDigest(service.image_digest)}</span>. The tag was probably pushed again with
+            new content after some pods had started.
           </p>
         )}
         {pod.containers.filter((c) => !c.init).length === 0 && (

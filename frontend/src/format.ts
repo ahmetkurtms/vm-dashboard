@@ -94,6 +94,13 @@ export function shortDigest(d: string | null | undefined): string {
   return d.startsWith("sha256:") ? d.slice(0, 19) : d.slice(0, 12);
 }
 
+/** Tooltip for a service whose pods run different images: each image digest and the pods running it. */
+export function buildsByPod(s: { pods: { name: string; image_digest: string | null; status: string }[] }): string {
+  const by = new Map<string, string[]>();
+  for (const p of s.pods) if (p.image_digest && p.status !== "evicted") by.set(p.image_digest, [...(by.get(p.image_digest) ?? []), p.name]);
+  return [...by].map(([d, pods]) => `${shortDigest(d)}: ${pods.join(", ")}`).join("\n");
+}
+
 export const IMAGE_LABEL: Record<ImageStatus, string> = {
   pulled: "Pulled",
   failed: "Pull failed",

@@ -186,6 +186,9 @@ check. You still need to restart the app after changing `config.yaml`.
 | **VM (node)** | NotReady, or not reporting | Memory/Disk/PID pressure, NetworkUnavailable, CPU or memory ≥ 90% | – |
 | **Cluster** | Worst VM or service; **Unreachable** if the API or auth fails | | |
 
+A VM's (and cluster's) own status is only **Healthy**, **Unhealthy** or **Unreachable**. Warnings and evicted
+pods on it don't change that status: they show in its Issues column and put it under *Needs attention*.
+
 - **CronJobs and Jobs** are judged by their newest pod, so an old failed run doesn't stay red forever.
 - **Versions** come from the main container's image tag, as OpenLens shows it
   (`registry/app:1.2.0.3675723` gives 1.2.0.3675723). Only when the image has no usable tag (none, `latest`,
@@ -202,7 +205,8 @@ check. You still need to restart the app after changing `config.yaml`.
 
   Two checks compare builds:
   - **Within a service:** if pods on the same version run different digests (a re-pushed tag), the service
-    gets a warning.
+    gets a warning that names the pods, e.g. "1 of 3 pods runs a different image than the others, though all
+    are tagged 1.2.0 (web-7d4f-x2k4p)". Hover it to see each digest and the pods running it.
   - **Across VMs:** if a VM runs the usual version but pulled a different digest than most VMs, it is flagged
     as "different build". As with versions, a tie (no clear majority) flags nothing. The VM's status stays
     the same.

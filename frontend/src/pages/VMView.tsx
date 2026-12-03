@@ -169,7 +169,7 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, intervalMin
         </div>
         <div className="vm-header-status">
           <StatusBadge status={vm.status} size="lg" />
-          {vm.reason && vm.status !== "healthy" && <div className="reason">{vm.reason}</div>}
+          {vm.reason && vm.reason !== "All healthy" && <div className="reason">{vm.reason}</div>}
           {(vmRecs.length > 0 || vm.recommendations_error) && (
             <button type="button" className="btn small-btn" onClick={() => setVmAdviceOpen(true)} title={vmRecs[0]?.title}>
               <Lightbulb size={15} aria-hidden /> What to do{vmRecs.length > 1 ? ` (${vmRecs.length})` : ""}

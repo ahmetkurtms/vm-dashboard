@@ -57,6 +57,7 @@ export interface ServiceInfo {
   image_digest: string | null;
   image_digests: string[];
   mixed_builds: boolean;
+  builds_note: string | null; // when mixed_builds: which pods run another image, in plain words
   pods_pulled: number;
   pods_pull_failed: number;
   pods: PodInfo[];

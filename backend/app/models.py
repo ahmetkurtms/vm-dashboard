@@ -69,6 +69,7 @@ class ServiceInfo(BaseModel):
     image_digest: Optional[str] = None  # digest most of its pods run
     image_digests: list[str] = Field(default_factory=list)  # distinct digests of its non-evicted pods
     mixed_builds: bool = False  # pods on the same version run different digests (tag re-pushed?)
+    builds_note: Optional[str] = None  # when mixed_builds: which pods differ, in plain words
     pods_pulled: int = 0
     pods_pull_failed: int = 0
     pods: list[PodInfo] = Field(default_factory=list)

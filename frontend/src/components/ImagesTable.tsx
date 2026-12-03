@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { shortDigest, ver } from "../format";
+import { buildsByPod, shortDigest, ver } from "../format";
 import type { PodInfo, ServiceInfo, Status } from "../types";
 import { StatusIcon } from "./StatusBadge";
 
@@ -70,7 +70,11 @@ export function ImagesTable({ services, fleetVersions, fleetDigests, onPodClick 
                   ) : (
                     s.image_digests.map((d) => <div key={d}>{shortDigest(d)}</div>)
                   )}
-                  {s.mixed_builds && <div className="text-warning">same version, {s.image_digests.length} builds</div>}
+                  {s.mixed_builds && (
+                    <div className="text-warning" title={buildsByPod(s)}>
+                      same tag, {s.image_digests.length} different images
+                    </div>
+                  )}
                 </td>
                 <td>
                   <PulledCell service={s} active={active.length} />
