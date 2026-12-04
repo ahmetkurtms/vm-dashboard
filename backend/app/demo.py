@@ -14,6 +14,8 @@ started, so the history strip and change log have something to show:
   sim-vm-08  comms-gateway 2.4.2 cannot be pulled (ImagePullBackOff); api-gateway OOMKilled once
   sim-vm-09  last nightly report job failed
   sim-vm-10  cordoned for maintenance; execution-engine scaled to 0 (listed greyed, not counted)
+
+Deleting evicted pods works here too, but only pretends: the pods are hidden until the app restarts.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ from __future__ import annotations
 import hashlib
 import math
 import random
+import threading
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -30,6 +33,7 @@ from .collector import RawState, Unreachable, build_snapshot, new_snapshot
 from .config import Settings
 from .health import utcnow
 from .models import ClusterSnapshot
+from .podactions import PodDeleteResult, why_not
 from .store import Store
 
 PROJECT = "simulation"
@@ -464,9 +468,35 @@ class DemoFleet:
     def __init__(self, t0: Optional[datetime] = None):
         self.t0 = t0 or utcnow()
         self._vms = {vm.name: vm for vm in VMS}
+        # pods deleted from the dashboard (fake: nothing is sent anywhere); they stay gone until the app restarts
+        self._deleted: dict[str, set[tuple[str, str]]] = {}
+        self._lock = threading.Lock()
 
     def refs(self, _settings: Optional[Settings] = None) -> list[ClusterRef]:
         return demo_refs()
+
+    def _raw(self, vm_id: str, at: datetime) -> RawState:
+        raw = build_raw(self._vms[vm_id], at, self.t0)
+        with self._lock:
+            gone = set(self._deleted.get(vm_id, ()))
+        if gone:
+            raw.pods = [p for p in raw.pods if (p["metadata"]["namespace"], p["metadata"]["name"]) not in gone]
+        return raw
+
+    def delete_evicted(self, ref: ClusterRef, settings: Settings, pods: list[tuple[str, str]]) -> list[PodDeleteResult]:
+        """The demo's stand-in for podactions.delete_evicted: same checks, but it only hides the pods."""
+        raw = self._raw(ref.id, utcnow())  # raises Unreachable for a VM that is down, like a real cluster
+        live = {(p["metadata"]["namespace"], p["metadata"]["name"]): p for p in raw.pods}
+        excluded = set(settings.exclude_namespaces)
+        out = []
+        for ns, name in pods:
+            reason = why_not(live.get((ns, name)), ns, excluded)
+            if reason is None:
+                with self._lock:
+                    self._deleted.setdefault(ref.id, set()).add((ns, name))
+            outcome, detail = reason or ("deleted", None)
+            out.append(PodDeleteResult(namespace=ns, name=name, outcome=outcome, detail=detail))
+        return out
 
     def collect(self, ref: ClusterRef, settings: Settings, prev: Optional[ClusterSnapshot] = None,
                 at: Optional[datetime] = None) -> ClusterSnapshot:
@@ -474,7 +504,7 @@ class DemoFleet:
         snap = new_snapshot(ref, at)
         rng = random.Random(f"{ref.id}{int(at.timestamp())}")
         try:
-            build_snapshot(snap, build_raw(self._vms[ref.id], at, self.t0), settings, prev)
+            build_snapshot(snap, self._raw(ref.id, at), settings, prev)
             snap.duration_ms = rng.randint(700, 2400)
         except Unreachable as e:
             snap.reason, snap.error = e.reason, e.error

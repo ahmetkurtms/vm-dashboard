@@ -223,6 +223,20 @@ export interface VMDetail extends VMSummary {
   shared_cluster: boolean;
   recommendations: Recommendation[];
   recommendations_error: string | null;
+  can_delete_evicted: boolean; // the page may offer deleting its evicted pods
+}
+
+export interface PodDeleteResult {
+  namespace: string;
+  name: string;
+  outcome: "deleted" | "gone" | "skipped" | "forbidden" | "failed"; // gone: it was already deleted
+  detail: string | null;
+}
+
+export interface DeleteEvictedResult {
+  results: PodDeleteResult[];
+  deleted: number; // deleted or already gone
+  demo: boolean; // nothing was really deleted: the demo only hides the pods
 }
 
 export interface Overview {
@@ -297,6 +311,7 @@ export interface EditableSettings {
   pending_grace_minutes: number;
   usage_warning_percent: number;
   evicted_unhealthy_count: number;
+  allow_deleting_evicted_pods: boolean;
   max_parallel_clusters: number;
   exclude_namespaces: string[];
   display_names: Record<string, string>;

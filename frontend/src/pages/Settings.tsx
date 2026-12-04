@@ -10,7 +10,7 @@ const THEMES: { value: Theme; label: string; hint: string; Icon: typeof Sun }[] 
   { value: "system", label: "Follow system", hint: "Matches your Windows / OS setting", Icon: Monitor },
 ];
 
-type NumberKey = Exclude<keyof EditableSettings, "exclude_namespaces" | "display_names">;
+type NumberKey = Exclude<keyof EditableSettings, "exclude_namespaces" | "display_names" | "allow_deleting_evicted_pods">;
 
 /** Every number setting is a choice between a few sensible values. */
 const CHOICES: { key: NumberKey; label: string; hint: string; options: number[]; format: (n: number) => string }[] = [
@@ -73,6 +73,7 @@ export function SettingsPage({ theme, setTheme, onSaved }: Props) {
     if (!view || !draft) return {};
     const out: Partial<EditableSettings> = {};
     for (const c of CHOICES) if (draft[c.key] !== view.values[c.key]) (out as Record<string, number>)[c.key] = draft[c.key];
+    if (draft.allow_deleting_evicted_pods !== view.values.allow_deleting_evicted_pods) out.allow_deleting_evicted_pods = draft.allow_deleting_evicted_pods;
     if (!sameList(draft.exclude_namespaces, view.values.exclude_namespaces)) out.exclude_namespaces = draft.exclude_namespaces;
     const renamed = view.clusters.filter((c) => (names[c.id] ?? "").trim() !== c.display_name);
     if (renamed.length) out.display_names = Object.fromEntries(renamed.map((c) => [c.id, (names[c.id] ?? "").trim()]));
@@ -154,6 +155,28 @@ export function SettingsPage({ theme, setTheme, onSaved }: Props) {
               </div>
             </section>
           ))}
+
+          <section className="panel">
+            <h2 className="panel-title">Changes on the VMs</h2>
+            <div className="setting-rows">
+              <div className="setting-row">
+                <div className="setting-text">
+                  <strong>Deleting evicted pods</strong>
+                  <span className="muted">
+                    The VM page can delete evicted pods, for one service or the whole VM, as OpenLens can. It is the only change the dashboard makes on a cluster; turn it off to keep the dashboard read-only.
+                    {view.demo && " With demo data nothing is really deleted."}
+                  </span>
+                </div>
+                <Choice
+                  label="Deleting evicted pods"
+                  value={draft.allow_deleting_evicted_pods ? 1 : 0}
+                  options={[1, 0]}
+                  format={(n) => (n ? "Allowed" : "Off")}
+                  onChange={(n) => setDraft({ ...draft, allow_deleting_evicted_pods: n === 1 })}
+                />
+              </div>
+            </div>
+          </section>
 
           <section className="panel">
             <h2 className="panel-title">Hidden namespaces</h2>

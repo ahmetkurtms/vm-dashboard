@@ -11,7 +11,7 @@ import { StatusBadge } from "../components/StatusBadge";
 import { VMStrip } from "../components/VMStrip";
 import { usePersistent } from "../hooks";
 import { podWord, SEVERITY, type StatusWord, timeAgo, ver, WORD_TONE } from "../format";
-import type { PodInfo, Recommendation, ServiceInfo, VMSummary } from "../types";
+import type { DeleteEvictedResult, PodDeleteResult, PodInfo, Recommendation, ServiceInfo, VMSummary } from "../types";
 
 interface Props {
   clusterId: string;
@@ -20,12 +20,37 @@ interface Props {
   defaultNamespace: string; // shown first when this VM has it (config: default_namespace)
   refreshKey: number;
   allVMs: VMSummary[]; // to name every VM that removing this one's kubeconfig also removes
+  onChanged: () => void; // something on the VM changed (evicted pods deleted): reload the overview
   onRemoved: () => void;
 }
 
 type SortMode = "problems" | "name";
 
-export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey, allVMs, onRemoved }: Props) {
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** What a delete did, in one or two sentences: what was deleted, then what was not and why. */
+function deleteSummary(r: DeleteEvictedResult): { tone: "ok" | "note" | "error"; text: string } {
+  const notDone = r.results.filter((x) => x.outcome !== "deleted" && x.outcome !== "gone");
+  const parts = [
+    r.deleted > 0 &&
+      (r.demo
+        ? `Deleted ${plural(r.deleted, "evicted pod")} (demo data: nothing was really deleted, they are hidden until the app restarts).`
+        : `Deleted ${plural(r.deleted, "evicted pod")}.`),
+  ];
+  const byReason = new Map<string, PodDeleteResult[]>();
+  for (const x of notDone) {
+    const why = x.outcome === "forbidden" ? `${x.detail} (${x.namespace})` : (x.detail ?? x.outcome);
+    byReason.set(why, [...(byReason.get(why) ?? []), x]);
+  }
+  for (const [why, pods] of byReason) {
+    const names = pods.length <= 3 ? `: ${pods.map((p) => p.name).join(", ")}` : "";
+    parts.push(`${plural(pods.length, "pod")} not deleted, ${why}${names}.`);
+  }
+  if (!r.results.length) parts.push("There were no evicted pods left to delete.");
+  return { tone: !notDone.length ? "ok" : r.deleted ? "note" : "error", text: parts.filter(Boolean).join(" ") };
+}
+
+export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey, allVMs, onChanged, onRemoved }: Props) {
   const detail = usePolling(() => api.vm(clusterId, node), 30_000, [clusterId, node, refreshKey]);
   const changes = usePolling(() => api.clusterChanges(clusterId), 30_000, [clusterId, refreshKey]);
   const [storedOnlyProblems, setOnlyProblems] = usePersistent<boolean>("onlyProblems", false);
@@ -43,6 +68,9 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey,
   const eventType = isEventType(storedEventType) ? storedEventType : "all";
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null); // "" = the whole VM, else a service id
+  const [deleteNote, setDeleteNote] = useState<{ tone: "ok" | "note" | "error"; text: string } | null>(null);
+  useEffect(() => setDeleteNote(null), [clusterId, node]);
 
   // ignore the previous VM's data while switching
   const vm = detail.data && detail.data.cluster_id === clusterId && (detail.data.node ?? "_") === node ? detail.data : null;
@@ -166,6 +194,31 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey,
     }
   }
 
+  // evicted pods, all of the VM's or one service's (as the backend picks them: every service, also hidden ones)
+  const evictedOf = (list: ServiceInfo[]) => list.flatMap((s) => s.pods.filter((p) => p.status === "evicted"));
+  const evictedOnVM = evictedOf(vm.services);
+
+  /** Deletes the evicted pods of one service, or of the whole VM (service null), after a short "are you sure". */
+  async function deleteEvicted(service: ServiceInfo | null) {
+    const n = evictedOf(service ? [service] : vm!.services).length;
+    if (!n) return;
+    const where = service ? `of ${service.name}` : `on ${vm!.name}`;
+    if (!window.confirm(`Are you sure you want to delete ${plural(n, "evicted pod")} ${where}?`)) return;
+    setDeleting(service ? service.id : "");
+    setDeleteNote(null);
+    try {
+      const r = await api.deleteEvicted(clusterId, node, service ? service.id : null);
+      setDeleteNote(deleteSummary(r));
+      await detail.reload();
+      changes.reload();
+      onChanged();
+    } catch (e) {
+      setDeleteNote({ tone: "error", text: `Could not delete the evicted pods: ${e instanceof Error ? e.message : String(e)}` });
+    } finally {
+      setDeleting(null);
+    }
+  }
+
   return (
     <>
       <section className={`vm-header s-${vm.status}`}>
@@ -249,6 +302,17 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey,
                   With {podSlices.find((s) => s.key === podStatus)?.label.toLowerCase()} pods <X size={13} aria-hidden />
                 </button>
               )}
+              {vm.can_delete_evicted && evictedOnVM.length > 0 && (
+                <button
+                  type="button"
+                  className="btn small-btn danger"
+                  onClick={() => deleteEvicted(null)}
+                  disabled={deleting !== null}
+                  title="Delete every evicted pod on this VM, in all namespaces. Running pods are not touched."
+                >
+                  <Trash2 size={15} aria-hidden /> {deleting === "" ? "Deleting…" : `Delete evicted pods (${evictedOnVM.length})`}
+                </button>
+              )}
             </div>
             <div className="toolbar">
               <label className="search">
@@ -275,8 +339,18 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey,
               </div>
             </div>
           </div>
+          {deleteNote && (
+            <div className={`${deleteNote.tone === "error" ? "error-box" : deleteNote.tone === "note" ? "note-box" : "message ok-box"} dismissable`} role="status">
+              <span>{deleteNote.text}</span>
+              <button type="button" className="btn ghost small-btn" onClick={() => setDeleteNote(null)} aria-label="Dismiss">
+                <X size={15} aria-hidden />
+              </button>
+            </div>
+          )}
           {services.length > 0 && view === "list" && (
             <ServiceList
+              onDeleteEvicted={vm.can_delete_evicted ? deleteEvicted : undefined}
+              deleting={deleting}
               services={services}
               fleetVersions={vm.fleet_versions}
               fleetDigests={vm.fleet_digests}
