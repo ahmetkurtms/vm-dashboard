@@ -22,6 +22,7 @@ class ContainerInfo(BaseModel):
     reason: Optional[str] = None
     message: Optional[str] = None
     last_termination_reason: Optional[str] = None
+    last_exit_code: Optional[int] = None  # of its previous run: 0 = it ended cleanly
     image: Optional[str] = None  # what the pod spec asks for
     running_image: Optional[str] = None  # what the VM reports it runs
     image_digest: Optional[str] = None  # sha256 of the image the VM pulled
@@ -32,15 +33,29 @@ class ContainerInfo(BaseModel):
     ephemeral_storage_limit: Optional[str] = None
 
 
+class Condition(BaseModel):
+    """A pod's or workload's condition, as Kubernetes reports it (e.g. Ready, Progressing)."""
+
+    type: str
+    status: str  # True | False | Unknown
+    reason: Optional[str] = None
+    message: Optional[str] = None
+
+
 class PodInfo(BaseModel):
     name: str
     namespace: str
     node: Optional[str] = None
     phase: Optional[str] = None
     status: Status
+    # The status as `kubectl get pods` shows it: Running, CrashLoopBackOff, ImagePullBackOff, Init:0/1,
+    # Completed, Terminating... ("NotReady" for a running pod that is not ready, so the word fits its colour)
+    status_text: Optional[str] = None
     reason: Optional[str] = None
     message: Optional[str] = None
-    restarts: int = 0
+    restarts: int = 0  # of its main containers, as kubectl and OpenLens count them
+    qos_class: Optional[str] = None  # Guaranteed | Burstable | BestEffort
+    conditions: list[Condition] = Field(default_factory=list)
     ready_containers: int = 0
     total_containers: int = 0
     created_at: Optional[str] = None
@@ -51,6 +66,8 @@ class PodInfo(BaseModel):
     images: list[str] = Field(default_factory=list)
     image_digest: Optional[str] = None  # digest of the main container's image
     image_status: ImageStatus = "unknown"  # worst over the main containers
+    # Runs a different build than the other pods of its service with the same image and tag (a re-pushed tag)
+    odd_build: bool = False
 
 
 class ServiceInfo(BaseModel):
@@ -75,6 +92,15 @@ class ServiceInfo(BaseModel):
     # The workload exists but asks for no pods (scaled to 0, or a DaemonSet that fits no node):
     # nothing of it runs, so it is not counted as a service of the VM and is listed last, greyed out.
     not_running: bool = False
+    # A Deployment's conditions (Available, Progressing, ReplicaFailure), and what is wrong with them:
+    # a rollout stuck past its deadline (ProgressDeadlineExceeded) or pods that cannot be created (ReplicaFailure).
+    conditions: list[Condition] = Field(default_factory=list)
+    condition_note: Optional[str] = None
+    # CronJobs: when it runs, whether it is suspended, its last run and how many jobs run now
+    schedule: Optional[str] = None
+    suspended: bool = False
+    last_schedule: Optional[str] = None
+    active_jobs: int = 0
     pods: list[PodInfo] = Field(default_factory=list)
 
 

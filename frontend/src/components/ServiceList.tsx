@@ -1,8 +1,7 @@
 import { ChevronRight, Trash2 } from "lucide-react";
 import { Fragment, type MouseEvent, useState } from "react";
-import { age, clockTime, containerTone, IMAGE_LABEL, newestPod, podWord, serviceWord, shortDigest, ver, WORD_TONE } from "../format";
-import type { StatusWord } from "../format";
-import type { PodInfo, Recommendation, ServiceInfo } from "../types";
+import { age, clockTime, containerTone, IMAGE_LABEL, newestPod, podText, podTone, serviceWord, shortDigest, ver, WORD_TONE } from "../format";
+import type { PodInfo, Recommendation, ServiceInfo, Status } from "../types";
 import { AdviceLink } from "./Recommendations";
 import { StatusIcon } from "./StatusBadge";
 
@@ -21,15 +20,18 @@ interface Props {
 
 const MAX_SQUARES = 30;
 
-/** Status word with its icon; colour and icon come from the word itself. */
-function WordBadge({ word, title }: { word: StatusWord; title?: string }) {
+/** Status word with its icon and colour (which always fit the word). */
+function WordBadge({ word, tone, title }: { word: string; tone: Status; title?: string }) {
   return (
-    <span className={`badge badge-md s-${WORD_TONE[word]}`} title={title}>
-      <StatusIcon status={WORD_TONE[word]} size={14} />
+    <span className={`badge badge-md s-${tone}`} title={title}>
+      <StatusIcon status={tone} size={14} />
       {word}
     </span>
   );
 }
+
+/** "Available · Progressing" as OpenLens lists a Deployment's conditions: the ones that are true. */
+const activeConditions = (s: ServiceInfo) => (s.conditions ?? []).filter((c) => c.status === "True").map((c) => c.type);
 
 /**
  * One square per container, grouped by pod, as OpenLens shows them: green running, amber not ready yet,
@@ -139,11 +141,13 @@ export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, 
               s.evicted_count > 0 && `${s.evicted_count} evicted`,
               drift && `most VMs run ${ver(usual)}`,
               mixed && `pods on ${s.pod_versions.map(ver).join(", ")}`,
+              s.condition_note,
+              s.suspended && "Suspended: no new runs",
               s.pods_pull_failed > 0 && `image pull failed on ${s.pods_pull_failed} pod(s)`,
               buildDrift && `different image build than most VMs (they have ${shortDigest(usualDigest)})`,
               s.mixed_builds && s.builds_note,
             ].filter((n, i, all): n is string => !!n && all.indexOf(n) === i); // the builds note may also be the reason
-            const flagged = drift || mixed || buildDrift || s.mixed_builds;
+            const flagged = drift || mixed || buildDrift || s.mixed_builds || !!s.condition_note || !!s.suspended;
             return (
               <Fragment key={s.id}>
                 <tr
@@ -162,12 +166,13 @@ export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, 
                         </strong>
                         <span className="svc-sub">
                           {s.namespace} · {s.kind}
+                          {s.schedule && <span title="Schedule (cron)"> · {s.schedule}</span>}
                         </span>
                       </div>
                     </div>
                   </td>
                   <td>
-                    <WordBadge word={serviceWord(s)} title={s.reason ?? undefined} />
+                    <WordBadge word={serviceWord(s)} tone={WORD_TONE[serviceWord(s)]} title={s.reason ?? undefined} />
                   </td>
                   <td>
                     <span className={`version-tag ${drift ? "drift" : ""}`} title={[ver(s.version) + (drift ? ` (most VMs run ${ver(usual)})` : ""), ...s.images].join("\n")}>
@@ -199,12 +204,32 @@ export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, 
                 {isOpen && (
                   <tr className="svc-pods">
                     <td colSpan={8}>
+                      {(s.conditions?.length || s.schedule) && (
+                        <div className="svc-facts small">
+                          {s.conditions && s.conditions.length > 0 && (
+                            <span title={s.conditions.map((c) => `${c.type}: ${c.status}${c.reason ? ` (${c.reason})` : ""}${c.message ? ` - ${c.message}` : ""}`).join("\n")}>
+                              <span className="faint">Conditions:</span> {activeConditions(s).join(" · ") || "none true"}
+                              {s.condition_note && <span className="text-warning"> · {s.condition_note}</span>}
+                            </span>
+                          )}
+                          {s.schedule && (
+                            <span>
+                              <span className="faint">Schedule:</span> <span className="mono">{s.schedule}</span>
+                              {s.suspended && <span className="text-warning"> · suspended</span>}
+                              {" · "}
+                              <span className="faint">last run</span> {s.last_schedule ? `${age(s.last_schedule, checkedAt)} ago` : "never"}
+                              {" · "}
+                              <span className="faint">active jobs</span> {s.active_jobs ?? 0}
+                            </span>
+                          )}
+                        </div>
+                      )}
                       <table className="pod-rows">
                         <colgroup>
                           <col />
-                          <col style={{ width: "14%" }} />
-                          <col style={{ width: 160 }} />
-                          <col style={{ width: "20%" }} />
+                          <col style={{ width: "12%" }} />
+                          <col style={{ width: 240 }} />
+                          <col style={{ width: "22%" }} />
                           <col style={{ width: 90 }} />
                           <col style={{ width: 130 }} />
                           <col style={{ width: 110 }} />
@@ -224,12 +249,20 @@ export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, 
                         </thead>
                         <tbody>
                           {pods.map((p) => {
-                            const word = podWord(p);
+                            const word = podText(p);
+                            const tone = podTone(p);
+                            // the reason when it adds to the status word, else what is wrong in the pod's own words
+                            const why =
+                              p.reason && p.reason !== word && p.reason !== p.phase
+                                ? p.reason
+                                : p.status !== "healthy" && p.message
+                                  ? p.message
+                                  : null;
                             return (
                               <tr key={p.name} onClick={() => onPodClick(p)} title="Show pod details">
                                 <td>
                                   <span className="pod-cell">
-                                    <StatusIcon status={WORD_TONE[word]} />
+                                    <StatusIcon status={tone} />
                                     <span className="wrap">{p.name}</span>
                                   </span>
                                 </td>
@@ -237,10 +270,10 @@ export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, 
                                   <Containers pods={[p]} onPodClick={onPodClick} />
                                 </td>
                                 <td>
-                                  <WordBadge word={word} />
+                                  <WordBadge word={word} tone={tone} title={p.message ?? undefined} />
                                 </td>
                                 <td className="muted" title={p.message ?? p.reason ?? ""}>
-                                  {p.reason && p.reason !== word && p.reason !== p.phase ? p.reason : "—"}
+                                  <span className="pod-why">{why ?? "—"}</span>
                                 </td>
                                 <td className="muted tabular">{p.restarts}</td>
                                 <td>

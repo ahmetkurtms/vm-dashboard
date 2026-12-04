@@ -231,7 +231,8 @@ rules:
 
   - id: pod-evicted-disk
     level: pod
-    match: {reason: ^Evicted$, message: "ephemeral-storage|nodefs|imagefs"}
+    # also pods the kubelet turned away on arrival: "Pod was rejected: The node had condition: [DiskPressure]"
+    match: {reason: ^Evicted$, message: "ephemeral-storage|nodefs|imagefs|DiskPressure"}
     group_by: vm
     severity: warning
     title: "{count} pod(s) evicted: the VM was low on disk"

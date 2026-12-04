@@ -162,7 +162,7 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey,
   // pods by the same words the list shows (Running, Pending, Failed...), so the strip and the list agree
   const listed = vm.services.filter((s) => !s.not_running);
   const wordCount = (w: StatusWord) => listed.reduce((n, s) => n + s.pods.filter((p) => podWord(p) === w).length, 0);
-  const podSlices: Slice[] = (["Running", "Completed", "Pending", "Failed", "Evicted"] as StatusWord[]).map((w) => ({
+  const podSlices: Slice[] = (["Running", "Completed", "Not ready", "Pending", "Failed", "Evicted"] as StatusWord[]).map((w) => ({
     key: w,
     label: w,
     value: wordCount(w),
@@ -414,6 +414,7 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey,
           advice={selectedAdvice}
           adviceError={vm.recommendations_error}
           checkedAt={vm.checked_at}
+          events={vm.events}
           onClose={() => setSelected(null)}
         />
       )}

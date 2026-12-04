@@ -8,6 +8,7 @@ from kubernetes.client.exceptions import ApiException
 
 from app import podactions
 from app.config import Settings
+from app.demo import DISK_BEFORE, DISK_NOW, FORBIDDEN, HEALTHY, DemoFleet, demo_refs, demo_vm
 from app.main import create_app
 
 EVICTED = {"phase": "Failed", "reason": "Evicted"}
@@ -72,8 +73,16 @@ def test_only_still_evicted_pods_are_deleted(monkeypatch):
 
 
 def _demo(tmp_path):
-    settings = Settings(kubeconfigs=[], db_path=str(tmp_path / "d.db"), kubeconfig_dir=str(tmp_path / "kc"))
-    return TestClient(create_app(settings, start_scheduler=False, demo=True))
+    settings = Settings(kubeconfigs=[], db_path=str(tmp_path / "d.db"), kubeconfig_dir=str(tmp_path / "kc"),
+                        interval_minutes=60)
+    api = TestClient(create_app(settings, start_scheduler=False, demo=True))
+    api.post("/api/refresh")  # as the app does when it starts: the seeded history ends an interval ago
+    return api
+
+
+def _url(name):
+    vm = demo_vm(name)
+    return f"/api/vms/{vm.id}/{vm.node}"
 
 
 def _evicted(vm):
@@ -82,45 +91,43 @@ def _evicted(vm):
 
 def test_demo_deletes_per_service_and_whole_vm(tmp_path):
     with _demo(tmp_path) as api:
-        vm5 = api.get("/api/vms/sim-vm-05/sim-vm-05").json()
-        assert vm5["can_delete_evicted"] and len(_evicted(vm5)) == 12
-        url = "/api/vms/sim-vm-05/sim-vm-05/delete-evicted"
-        assert api.post(url, json={"service": "team-autocu/Deployment/nope"}).status_code == 404
-        r = api.post(url, json={"service": "team-autocu/Deployment/entity-tracker"}).json()
-        assert r["deleted"] == 12 and r["demo"] and {x["outcome"] for x in r["results"]} == {"deleted"}
-        vm5 = api.get("/api/vms/sim-vm-05/sim-vm-05").json()
-        assert _evicted(vm5) == [] and vm5["counts"]["pods_evicted"] == 0
-        assert "evicted" not in vm5["reason"]
-        assert api.post(url, json={}).json() == {"results": [], "deleted": 0, "demo": True}
+        url = _url(DISK_BEFORE)  # its disk was full earlier: 104 evicted pods were left behind
+        vm = api.get(url).json()
+        assert vm["can_delete_evicted"] and len(_evicted(vm)) == 104 and vm["status"] == "unhealthy"
+        assert api.post(f"{url}/delete-evicted", json={"service": "navify-anywhere-openebs/Deployment/nope"}).status_code == 404
+        r = api.post(f"{url}/delete-evicted",
+                     json={"service": "navify-anywhere-openebs/Deployment/openebs-localpv-provisioner"}).json()
+        assert r["deleted"] == 14 and r["demo"] and {x["outcome"] for x in r["results"]} == {"deleted"}
+        vm = api.get(url).json()
+        assert len(_evicted(vm)) == vm["counts"]["pods_evicted"] == 90
 
         # the whole VM: every service's evicted pods
-        vm3 = api.get("/api/vms/sim-vm-03/sim-vm-03").json()
-        before = _evicted(vm3)
-        assert len(before) == 3
-        r = api.post("/api/vms/sim-vm-03/sim-vm-03/delete-evicted", json={}).json()
-        assert sorted(x["name"] for x in r["results"]) == sorted(before) and r["deleted"] == 3
-        assert _evicted(api.get("/api/vms/sim-vm-03/sim-vm-03").json()) == []
+        before = _evicted(vm)
+        r = api.post(f"{url}/delete-evicted", json={}).json()
+        assert sorted(x["name"] for x in r["results"]) == sorted(before) and r["deleted"] == 90
+        vm = api.get(url).json()
+        assert _evicted(vm) == [] and vm["status"] == "healthy" and "evicted" not in vm["reason"]
+        assert api.post(f"{url}/delete-evicted", json={}).json() == {"results": [], "deleted": 0, "demo": True}
         # other VMs are untouched
-        assert api.get("/api/vms/sim-vm-01/sim-vm-01").json()["status"] == "healthy"
+        assert len(_evicted(api.get(_url(DISK_NOW)).json())) > 80
 
 
 def test_demo_unreachable_vm_and_setting_off(tmp_path):
     with _demo(tmp_path) as api:
-        assert api.get("/api/vms/sim-vm-06/_").json()["can_delete_evicted"] is False  # unreachable
+        assert api.get(f"/api/vms/{demo_vm(FORBIDDEN).id}/_").json()["can_delete_evicted"] is False  # unreachable
         assert api.put("/api/settings", json={"allow_deleting_evicted_pods": False}).status_code == 200
-        assert api.get("/api/vms/sim-vm-05/sim-vm-05").json()["can_delete_evicted"] is False
-        r = api.post("/api/vms/sim-vm-05/sim-vm-05/delete-evicted", json={})
+        url = _url(DISK_BEFORE)
+        assert api.get(url).json()["can_delete_evicted"] is False
+        r = api.post(f"{url}/delete-evicted", json={})
         assert r.status_code == 403
-        assert len(_evicted(api.get("/api/vms/sim-vm-05/sim-vm-05").json())) == 12
+        assert len(_evicted(api.get(url).json())) == 104
 
 
 def test_demo_fleet_skips_pods_that_are_not_evicted(tmp_path):
-    from app.demo import DemoFleet, demo_refs
-
     fleet = DemoFleet()
-    ref = next(r for r in demo_refs() if r.id == "sim-vm-01")
-    raw = fleet._raw("sim-vm-01", fleet.t0)
+    ref = next(r for r in demo_refs() if r.name == HEALTHY)
+    raw = fleet._raw(ref.id, fleet.t0)
     running = raw.pods[0]["metadata"]
     [r] = fleet.delete_evicted(ref, Settings(), [(running["namespace"], running["name"])])
     assert (r.outcome, r.detail) == ("skipped", "no longer evicted")
-    assert len(fleet._raw("sim-vm-01", fleet.t0).pods) == len(raw.pods)
+    assert len(fleet._raw(ref.id, fleet.t0).pods) == len(raw.pods)

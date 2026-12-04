@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Iterable, Optional
 
-from .models import ContainerInfo, NodeCondition, NodeInfo, PodInfo, ServiceInfo
+from .models import Condition, ContainerInfo, NodeCondition, NodeInfo, PodInfo, ServiceInfo
 from .versions import IMAGE_SEVERITY, SIDECARS, image_digest, image_status, most_common, pod_version
 
 SEVERITY = {"healthy": 0, "pending": 0, "evicted": 1, "warning": 1, "unhealthy": 2, "unreachable": 3}
@@ -103,7 +103,8 @@ def _containers(pod: dict) -> list[ContainerInfo]:
             state = cs.get("state") or {}
             name, detail = next(iter(state.items()), ("unknown", {}))
             detail = detail or {}
-            last_term = ((cs.get("lastState") or {}).get("terminated") or {}).get("reason")
+            last = (cs.get("lastState") or {}).get("terminated") or {}
+            last_term = last.get("reason")
             cspec = specs.get(cs.get("name")) or {}
             want = cspec.get("image") or cs.get("image")
             out.append(
@@ -116,6 +117,7 @@ def _containers(pod: dict) -> list[ContainerInfo]:
                     reason=detail.get("reason"),
                     message=detail.get("message"),
                     last_termination_reason=last_term,
+                    last_exit_code=last.get("exitCode") if isinstance(last.get("exitCode"), int) else None,
                     image=want,
                     running_image=cs.get("image"),
                     image_digest=image_digest(cs.get("imageID")),
@@ -134,7 +136,9 @@ def classify_pod(
     now: Optional[datetime] = None,
     prev_restarts: Optional[int] = None,
     pending_grace_minutes: float = 5,
+    prev_container_restarts: Optional[dict[str, int]] = None,
 ) -> PodInfo:
+    """prev_restarts / prev_container_restarts: the pod's (and each container's) restarts at the previous check."""
     now = now or utcnow()
     meta = pod.get("metadata") or {}
     spec = pod.get("spec") or {}
@@ -142,7 +146,7 @@ def classify_pod(
     phase = st.get("phase")
     containers = _containers(pod)
     main = [c for c in containers if not c.init]
-    restarts = sum(c.restarts for c in containers)
+    restarts = sum(c.restarts for c in main)  # init containers not counted, as in kubectl and OpenLens
     total = len(spec.get("containers") or []) or len(main)
     ready_count = sum(1 for c in main if c.ready)
     created = meta.get("creationTimestamp")
@@ -189,11 +193,18 @@ def classify_pod(
                 set_("warning", "NotReady", f"{ready_count}/{total} containers ready")
         if status == "healthy" and prev_restarts is not None and restarts > prev_restarts:
             n = restarts - prev_restarts
-            oom = next((c for c in containers if c.last_termination_reason == "OOMKilled"), None)
-            if oom:
-                set_("warning", "OOMKilled", f"Container {oom.name} was OOMKilled; {n} restart(s) since last check")
-            else:
-                set_("warning", "Restarted", f"{n} restart(s) since last check")
+            # which containers restarted since then; without per-container counts, the ones that ever restarted
+            again = ([c for c in main if c.restarts > prev_container_restarts.get(c.name, c.restarts)]
+                     if prev_container_restarts else [c for c in main if c.restarts])
+            # A container that exited cleanly (exit code 0, "Completed") and was started again is not a crash: some
+            # sidecars (e.g. thanos-sidecar) do that every hour. Only crashes (Error, OOMKilled...) count.
+            crashed = [c for c in again if not _clean_exit(c)]
+            if crashed or not again:  # not again: cannot tell which container restarted, so still say so
+                oom = next((c for c in crashed if c.last_termination_reason == "OOMKilled"), None)
+                if oom:
+                    set_("warning", "OOMKilled", f"Container {oom.name} was OOMKilled; {n} restart(s) since last check")
+                else:
+                    set_("warning", "Restarted", f"{n} restart(s) since last check")
 
     if status == "healthy" and reason is None:
         reason = phase or "Running"
@@ -206,9 +217,13 @@ def classify_pod(
         node=spec.get("nodeName"),
         phase=phase,
         status=status,
+        status_text=status_text(pod, ready_count < total),
         reason=reason,
         message=message,
         restarts=restarts,
+        qos_class=st.get("qosClass"),
+        conditions=[Condition(type=c.get("type") or "?", status=c.get("status") or "?", reason=c.get("reason"),
+                              message=c.get("message")) for c in st.get("conditions") or []],
         ready_containers=ready_count,
         total_containers=total,
         created_at=created,
@@ -218,6 +233,71 @@ def classify_pod(
         image_digest=next((c.image_digest for c in app if c.image_digest), None),
         image_status=max((c.image_status for c in app), key=IMAGE_SEVERITY.__getitem__, default="unknown"),
     )
+
+
+def _clean_exit(c: ContainerInfo) -> bool:
+    """Its previous run ended on its own with exit code 0 (the kubelet reports it as "Completed")."""
+    return c.last_exit_code == 0 or (c.last_exit_code is None and c.last_termination_reason == "Completed")
+
+
+def _exit_text(term: dict, prefix: str = "") -> str:
+    if term.get("reason"):
+        return prefix + term["reason"]
+    if term.get("signal"):
+        return f"{prefix}Signal:{term['signal']}"
+    return f"{prefix}ExitCode:{term.get('exitCode', '?')}"
+
+
+def status_text(pod: dict, not_ready: bool = False) -> str:
+    """The pod's status in the words `kubectl get pods` uses (its STATUS column): the first problem of its
+    containers (CrashLoopBackOff, ImagePullBackOff, OOMKilled, Error...), Init:N/M while init containers run,
+    Completed, Terminating, else the phase. Two changes: an evicted pod is always "Evicted" (as OpenLens shows it;
+    kubectl sometimes shows a leftover container reason), and a running pod that is not ready is "NotReady", so a
+    "Running" pod is always a healthy one."""
+    meta, spec, st = pod.get("metadata") or {}, pod.get("spec") or {}, pod.get("status") or {}
+    if st.get("phase") == "Failed" and st.get("reason") == "Evicted":
+        return "Evicted"
+    text = st.get("reason") or st.get("phase") or "Unknown"
+    conds = {c.get("type"): c.get("status") for c in st.get("conditions") or []}
+
+    init_specs = spec.get("initContainers") or []
+    sidecars = {c.get("name") for c in init_specs if c.get("restartPolicy") == "Always"}
+    initializing = False
+    for i, cs in enumerate(st.get("initContainerStatuses") or []):
+        state = cs.get("state") or {}
+        term, wait = state.get("terminated"), state.get("waiting")
+        if term and term.get("exitCode") == 0:
+            continue
+        if cs.get("name") in sidecars and cs.get("started"):  # a sidecar that keeps running: done for this purpose
+            continue
+        if term:
+            text = _exit_text(term, "Init:")
+        elif wait and wait.get("reason") and wait["reason"] != "PodInitializing":
+            text = f"Init:{wait['reason']}"
+        else:
+            text = f"Init:{i}/{len(init_specs)}"
+        initializing = True
+        break
+
+    if not initializing or conds.get("Initialized") == "True":
+        has_running = False
+        for cs in reversed(st.get("containerStatuses") or []):  # reversed: the first container's problem wins
+            state = cs.get("state") or {}
+            term, wait = state.get("terminated"), state.get("waiting")
+            if wait and wait.get("reason"):
+                text = wait["reason"]
+            elif term:
+                text = _exit_text(term)
+            elif cs.get("ready") and state.get("running") is not None:
+                has_running = True
+        if text == "Completed" and has_running:
+            text = "Running" if conds.get("Ready") == "True" else "NotReady"
+
+    if meta.get("deletionTimestamp"):
+        return "Unknown" if st.get("reason") == "NodeLost" else "Terminating"
+    if text == "Running" and not_ready:
+        return "NotReady"
+    return text
 
 
 def _pending_reason(st: dict, containers: list[ContainerInfo]) -> Optional[str]:
@@ -273,9 +353,37 @@ def classify_service(svc: ServiceInfo) -> ServiceInfo:
     if svc.mixed_builds and SEVERITY[status] < SEVERITY["warning"]:
         status, reason = "warning", svc.builds_note
 
+    svc.condition_note = condition_note(svc.conditions)
+    if svc.condition_note and SEVERITY[status] < SEVERITY["warning"]:
+        status, reason = "warning", svc.condition_note
+
     svc.status = status
     svc.reason = reason
     return svc
+
+
+def condition_note(conditions: list[Condition]) -> Optional[str]:
+    """What a Deployment's conditions say is wrong, as OpenLens' Conditions column would show it: a rollout that
+    stopped making progress (ProgressDeadlineExceeded), or pods it cannot create (ReplicaFailure, e.g. a quota)."""
+    notes = []
+    for c in conditions:
+        if c.type == "Progressing" and c.status == "False":
+            notes.append(f"Rollout stuck ({c.reason or 'not progressing'})" + (f": {c.message}" if c.message else ""))
+        elif c.type == "ReplicaFailure" and c.status == "True":
+            notes.append(f"Cannot create pods ({c.reason or 'ReplicaFailure'})" + (f": {c.message}" if c.message else ""))
+    return "; ".join(notes) or None
+
+
+# Not real services: pods without a workload, gathered in one row ("(static pods)": kube-apiserver,
+# kube-scheduler...; "(standalone pods)"). They run different images, so their builds are not compared.
+UNRELATED_PODS = {"StaticPod", "Pod"}
+
+
+def _image_name(p: PodInfo) -> str:
+    """The pod's main image without tag or digest: registry/team/app:1.2@sha256:.. -> registry/team/app."""
+    image = (p.images or [""])[0].partition("@")[0]
+    head, _, last = image.rpartition("/")
+    return f"{head}/{last.split(':', 1)[0]}" if head else last.split(":", 1)[0]
 
 
 def _image_summary(svc: ServiceInfo, active: list[PodInfo]) -> None:
@@ -283,18 +391,25 @@ def _image_summary(svc: ServiceInfo, active: list[PodInfo]) -> None:
     svc.pods_pulled = sum(p.image_status == "pulled" for p in active)
     svc.pods_pull_failed = sum(p.image_status == "failed" for p in active)
     svc.image_digests = sorted({p.image_digest for p in active if p.image_digest})
+    svc.mixed_builds, svc.builds_note = False, None
+    for p in active:
+        p.odd_build = False
+    if svc.kind in UNRELATED_PODS:  # different programs: no "usual" build, nothing to compare
+        svc.image_digest = None
+        return
     svc.image_digest = most_common(p.image_digest for p in active)
-    by_version: dict[Optional[str], list[PodInfo]] = {}
+    # Only pods that run the same image (same name and tag) should have the same build: a re-pushed tag.
+    same_image: dict[tuple[str, Optional[str]], list[PodInfo]] = {}
     for p in active:
         if p.image_digest:
-            by_version.setdefault(p.version, []).append(p)
-    svc.mixed_builds, svc.builds_note = False, None
-    for version, pods in by_version.items():
+            same_image.setdefault((_image_name(p), p.version), []).append(p)
+    for (_, version), pods in same_image.items():
         usual = most_common(p.image_digest for p in pods)
-        odd = [p.name for p in pods if p.image_digest != usual]
-        if odd:
-            svc.mixed_builds, svc.builds_note = True, _builds_note(version, odd, len(pods))
-            break
+        odd = [p for p in pods if p.image_digest != usual]
+        for p in odd:
+            p.odd_build = True
+        if odd and not svc.mixed_builds:
+            svc.mixed_builds, svc.builds_note = True, _builds_note(version, [p.name for p in odd], len(pods))
 
 
 def _builds_note(version: Optional[str], odd: list[str], total: int) -> str:
