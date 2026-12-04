@@ -241,19 +241,36 @@ def fleet_digests(details: list[VMDetail], fleet: dict[str, str]) -> dict[str, s
     return {sid: d for sid, digests in seen.items() if len(digests) >= 2 and (d := majority(digests))}
 
 
+def _key_service(services: list[ServiceInfo], name: str) -> Optional[ServiceInfo]:
+    """The service with that name, in any namespace and of any kind; if several match, the one with the most pods."""
+    matches = sorted((s for s in services if s.name == name), key=lambda s: -len(s.pods))
+    return matches[0] if matches else None
+
+
+def fleet_key_versions(details: list[VMDetail], wanted: dict[str, str]) -> dict[str, str]:
+    """For each key-version label, the version most VMs run. Matched by name as on each VM, so a VM is still
+    compared when the service changed kind between releases (e.g. a Deployment that became a StatefulSet)."""
+    out = {}
+    for label, name in wanted.items():
+        versions = [s.version for vm in details if (s := _key_service(vm.services, name))]
+        usual = majority(versions)
+        if usual and len(versions) >= 2:
+            out[label] = usual
+    return out
+
+
 def add_key_versions(vm: VMSummary, services: list[ServiceInfo], wanted: dict[str, str],
                      fleet: Optional[dict[str, str]] = None) -> None:
-    """Fills vm.key_versions: for each label, the version of the service with that name on this VM.
-    The name is matched in any namespace; if several match, the one with the most pods wins."""
+    """Fills vm.key_versions: for each label, the version of the service with that name on this VM, and the
+    version most VMs run when it differs. fleet: label -> that version (fleet_key_versions)."""
     fleet = fleet or {}
     out = []
     for label, name in wanted.items():
-        matches = sorted((s for s in services if s.name == name), key=lambda s: -len(s.pods))
-        if not matches:
+        s = _key_service(services, name)
+        if s is None:
             out.append(KeyVersion(label=label, service=name))
             continue
-        s = matches[0]
-        usual = fleet.get(s.id)
+        usual = fleet.get(label)
         out.append(KeyVersion(label=label, service=name, found=True, version=s.version,
                               usual=usual if usual and usual != s.version else None))
     vm.key_versions = out

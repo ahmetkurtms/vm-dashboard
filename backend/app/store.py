@@ -58,14 +58,18 @@ class Store:
             ).fetchone()
         return ClusterSnapshot.model_validate_json(row["data"]) if row else None
 
-    def save(self, snap: ClusterSnapshot) -> list[Change]:
-        """Stores the snapshot and the changes since the previous one, and returns those changes."""
-        prev = self.latest(snap.id)
+    def save(self, snap: ClusterSnapshot, prev: Optional[ClusterSnapshot] = None, slim: bool = False) -> list[Change]:
+        """Stores the snapshot and the changes since the previous one, and returns those changes.
+        prev: the previous snapshot, when the caller has it (else it is read back). slim: store it without its
+        services and events. Only the latest snapshot is ever read back whole, so this is for older history
+        written in bulk (the demo's past day); its status and changes are kept as usual."""
+        prev = prev if prev is not None else self.latest(snap.id)
         changes = diff_snapshots(prev, snap)
+        stored = snap.model_copy(update={"services": [], "events": [], "namespaces": []}) if slim else snap
         with self._lock, self._db:
             self._db.execute(
                 "INSERT INTO snapshots(cluster_id, checked_at, status, data) VALUES (?,?,?,?)",
-                (snap.id, snap.checked_at, snap.status, snap.model_dump_json()),
+                (snap.id, snap.checked_at, snap.status, stored.model_dump_json()),
             )
             self._db.executemany(
                 "INSERT INTO changes(cluster_id, checked_at, kind, name, old_status, new_status, reason) VALUES (?,?,?,?,?,?,?)",

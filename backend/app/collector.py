@@ -175,16 +175,19 @@ def build_snapshot(snap: ClusterSnapshot, raw: RawState, settings: Settings, pre
     nodes.sort(key=lambda n: n.name)
 
     prev_restarts: dict[tuple[str, str], int] = {}
+    prev_container_restarts: dict[tuple[str, str], dict[str, int]] = {}
     if prev:
         for s in prev.services:
             for p in s.pods:
                 prev_restarts[(p.namespace, p.name)] = p.restarts
+                prev_container_restarts[(p.namespace, p.name)] = {c.name: c.restarts for c in p.containers if not c.init}
 
     classified = []
     for pod in filter(keep, raw.pods):
         meta = pod.get("metadata") or {}
         key = (meta.get("namespace", ""), meta.get("name", ""))
-        info = classify_pod(pod, now, prev_restarts.get(key), settings.pending_grace_minutes)
+        info = classify_pod(pod, now, prev_restarts.get(key), settings.pending_grace_minutes,
+                            prev_container_restarts.get(key))
         if key in raw.pod_usage:
             info.cpu_millicores, info.memory_bytes = raw.pod_usage[key]
         classified.append((pod, info))

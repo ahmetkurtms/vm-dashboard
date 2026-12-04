@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.config import REPO_ROOT, Settings
+from app.demo import DISK_NOW, FORBIDDEN, HEALTHY, PREVIOUS, ROLLOUT, demo_vm
 from app.grouping import group_services
 from app.health import classify_node, classify_pod
 from app.main import create_app
@@ -174,19 +175,22 @@ def test_catalog_reloads_and_keeps_last_good_rules(tmp_path):
 
 
 def test_demo_api_has_recommendations(tmp_path):
-    app = create_app(Settings(kubeconfigs=[], db_path=str(tmp_path / "d.db"), kubeconfig_dir=str(tmp_path / "kc")),
-                     start_scheduler=False, demo=True)
+    app = create_app(Settings(kubeconfigs=[], db_path=str(tmp_path / "d.db"), kubeconfig_dir=str(tmp_path / "kc"),
+                              interval_minutes=60), start_scheduler=False, demo=True)
     c = TestClient(app)
+    c.post("/api/refresh")  # as the app does when it starts: the seeded history ends an interval ago
     ov = c.get("/api/overview").json()
     assert ov["recommendations_error"] is None
     by = {v["name"]: v for v in ov["vms"]}
-    assert "recommendations" not in by["sim-vm-05"]  # details only on the VM page
-    assert by["sim-vm-05"]["advice"] == "sim-vm-05 is low on disk (DiskPressure)"
-    assert by["sim-vm-01"]["advice"] is None and by["sim-vm-01"]["advice_count"] == 0
-    assert by["sim-vm-07"]["advice"].startswith("15 service(s)")
+    disk = demo_vm(DISK_NOW)
+    assert "recommendations" not in by[DISK_NOW]  # details only on the VM page
+    assert by[DISK_NOW]["advice"] == f"{disk.node} is low on disk (DiskPressure)"
+    assert by[HEALTHY]["advice"] is None and by[HEALTHY]["advice_count"] == 0
+    assert by[PREVIOUS]["advice"] == "5 service(s) on a different version than most VMs"
+    assert by[FORBIDDEN]["advice"] == f"{FORBIDDEN} rejects the login"
 
-    vm = c.get("/api/vms/sim-vm-05/sim-vm-05").json()
-    root = vm["recommendations"][0]
-    assert root["rule"] == "node-disk-pressure" and root["explained"][0]["rule"] == "pod-evicted-disk"
-    vm = c.get("/api/vms/sim-vm-08/sim-vm-08").json()
-    assert vm["recommendations"][0]["rule"] == "pod-image-not-found"
+    root = c.get(f"/api/vms/{disk.id}/{disk.node}").json()["recommendations"][0]
+    assert root["rule"] == "node-disk-pressure"
+    assert {"pod-evicted-disk", "pod-unschedulable-disk"} <= {r["rule"] for r in root["explained"]}
+    vm = demo_vm(ROLLOUT)
+    assert c.get(f"/api/vms/{vm.id}/{vm.node}").json()["recommendations"][0]["rule"] == "pod-image-not-found"

@@ -20,15 +20,25 @@ export interface ContainerInfo {
   image_status: ImageStatus;
 }
 
+export interface Condition {
+  type: string;
+  status: string; // True | False | Unknown
+  reason: string | null;
+  message: string | null;
+}
+
 export interface PodInfo {
   name: string;
   namespace: string;
   node: string | null;
   phase: string | null;
   status: Status;
+  status_text?: string | null; // as `kubectl get pods` shows it (CrashLoopBackOff, Init:0/1...); missing in older checks
   reason: string | null;
   message: string | null;
-  restarts: number;
+  restarts: number; // of its main containers, as kubectl and OpenLens count them
+  qos_class?: string | null; // Guaranteed | Burstable | BestEffort
+  conditions?: Condition[];
   ready_containers: number;
   total_containers: number;
   created_at: string | null;
@@ -39,6 +49,7 @@ export interface PodInfo {
   images: string[];
   image_digest: string | null;
   image_status: ImageStatus;
+  odd_build?: boolean; // runs another build than the service's other pods with the same image and tag
 }
 
 export interface ServiceInfo {
@@ -61,6 +72,12 @@ export interface ServiceInfo {
   pods_pulled: number;
   pods_pull_failed: number;
   not_running: boolean; // the workload asks for no pods (scaled to 0): nothing of it runs
+  conditions?: Condition[]; // a Deployment's (Available, Progressing, ReplicaFailure)
+  condition_note?: string | null; // what they say is wrong: a stuck rollout, pods that cannot be created
+  schedule?: string | null; // CronJob
+  suspended?: boolean;
+  last_schedule?: string | null;
+  active_jobs?: number;
   pods: PodInfo[];
 }
 

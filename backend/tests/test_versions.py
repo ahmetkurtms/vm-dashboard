@@ -103,3 +103,30 @@ def test_majority_needs_a_clear_leader():
     assert majority(["a", "a", "b", "b", "c"]) is None
     assert majority([None]) is None
     assert majority(["a"]) == "a"
+
+
+def test_different_images_with_the_same_tag_are_not_compared():
+    # the control plane: three programs that share the Kubernetes version as their tag
+    def cp(name, digest):
+        p = _pod(name, image=f"registry.local/k8s/{name.split('-node')[0]}:v1.33.3", image_id=f"r@sha256:{digest * 64}")
+        return classify_pod(p)
+
+    pods = [cp("kube-apiserver-node", "a"), cp("kube-scheduler-node", "b"), cp("kube-controller-manager-node", "c")]
+    static = classify_service(ServiceInfo(id="kube-system/StaticPod/(static pods)", namespace="kube-system",
+                                          kind="StaticPod", name="(static pods)", status="healthy", pods=pods))
+    assert not static.mixed_builds and static.status == "healthy" and static.image_digest is None
+    assert len(static.image_digests) == 3 and not any(p.odd_build for p in static.pods)
+
+    # a real service whose pods run two different images with the same tag: each image is compared on its own
+    pods = [cp("kube-apiserver-node", "a"), cp("kube-scheduler-node", "b")]
+    svc = classify_service(ServiceInfo(id="ns/Deployment/x", namespace="ns", kind="Deployment", name="x",
+                                       status="healthy", pods=pods))
+    assert not svc.mixed_builds and svc.status == "healthy"
+
+
+def test_the_odd_pod_is_marked():
+    other = "sha256:" + "0" * 64
+    pods = [classify_pod(_pod("a")), classify_pod(_pod("b", image_id=f"r@{other}")), classify_pod(_pod("c"))]
+    svc = classify_service(ServiceInfo(id="ns/Deployment/x", namespace="ns", kind="Deployment", name="x",
+                                       status="healthy", pods=pods))
+    assert [p.odd_build for p in svc.pods] == [False, True, False]

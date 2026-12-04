@@ -148,3 +148,30 @@ def test_events_of_every_type_are_kept():
     assert ev.namespace is None and ev.critical
     pulled = events[1]
     assert pulled.count == 3 and pulled.first_seen == ts(50)[:19] + "+00:00" and pulled.last_seen < NOW.isoformat()
+
+
+def _restarted(last: dict, restarts=5):
+    c = container(restarts=restarts)
+    c["lastState"] = {"terminated": last}
+    return pod(containers=[c])
+
+
+def test_restart_after_a_clean_exit_is_not_a_warning():
+    # thanos-sidecar style: exits with code 0 about once an hour and is started again
+    clean = {"reason": "Completed", "exitCode": 0}
+    assert classify(_restarted(clean), prev_restarts=4).status == "healthy"
+    assert classify(_restarted(clean), prev_restarts=4, prev_container_restarts={"app": 4}).status == "healthy"
+    # a crash still is
+    p = classify(_restarted({"reason": "Error", "exitCode": 1}), prev_restarts=4, prev_container_restarts={"app": 4})
+    assert (p.status, p.reason) == ("warning", "Restarted")
+    assert classify(_restarted({"reason": "OOMKilled", "exitCode": 137}), prev_restarts=4).reason == "OOMKilled"
+
+
+def test_only_the_container_that_restarted_decides():
+    side = container("sidecar", restarts=7)
+    side["lastState"] = {"terminated": {"reason": "Completed", "exitCode": 0}}
+    app = container("app", restarts=2)
+    app["lastState"] = {"terminated": {"reason": "Error", "exitCode": 1}}  # an old crash, no new restart
+    p = pod(containers=[app, side])
+    assert classify(p, prev_restarts=8, prev_container_restarts={"app": 2, "sidecar": 6}).status == "healthy"
+    assert classify(p, prev_restarts=8, prev_container_restarts={"app": 1, "sidecar": 7}).status == "warning"

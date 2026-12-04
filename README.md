@@ -18,12 +18,21 @@ Kubernetes desktop client. It reads ordinary kubeconfig files and runs a read-on
     and `static-content-server` on that VM (set by `key_versions`), in amber when most VMs run another one.
   - **The VM:** its conditions (Ready, memory/disk/PID pressure) and CPU/memory usage.
   - **Services:** one row per Deployment, StatefulSet, DaemonSet or CronJob, with the columns OpenLens shows
-    for pods: its status (**Running**, **Pending**, **Failed**, **Evicted**, or **Completed** for a finished
+    for pods: its status (**Running**, **Not ready**, **Pending**, **Failed**, **Unavailable** when it is down
+    though none of its pods fails, e.g. its only pod is not ready, **Evicted**, or **Completed** for a finished
     job run; the colour always matches the word, and the detail such as CrashLoopBackOff is in the Notes and
     the tooltip), its **version**, ready replicas, one square per **container** (grouped by pod; an evicted
     pod is a dashed purple square), restarts and age. Click a row for its pods. A version is flagged when it
     differs from most VMs, or when the service's pods run different versions (for example a rollout that is
-    stuck).
+    stuck). A Deployment whose rollout stopped making progress (`ProgressDeadlineExceeded`) or that cannot
+    create pods (`ReplicaFailure`, e.g. a quota) is flagged with what its conditions say; its open row lists
+    the conditions that are true (Available, Progressing), as OpenLens' Conditions column does. A CronJob shows
+    its schedule, and its open row whether it is **suspended**, its last run and how many jobs run now.
+  - **Pods** (a service's open row, and the pod details) show their status in the words `kubectl get pods`
+    uses: Running, CrashLoopBackOff, ImagePullBackOff, ContainerCreating, Init:0/1, Error, Completed,
+    Terminating, Evicted... A running pod that is not ready shows **NotReady**, so a green "Running" is always
+    a healthy pod. (OpenLens shows the pod's phase instead, so a crashing pod reads "Running" there.)
+    **Restarts** count the main containers only, as kubectl and OpenLens do.
   - **Events:** every event Kubernetes still holds (it keeps them for about an hour), newest first, each with
     its age. One dropdown filters by type: **Normal**, **Warning**, **Critical** (a warning whose reason means
     something broke, such as BackOff, Failed, FailedScheduling, OOMKilling, Evicted or NodeNotReady) or all;
@@ -33,7 +42,8 @@ Kubernetes desktop client. It reads ordinary kubeconfig files and runs a read-on
     (next to List) shows, one short row per service, its version, pull status and whether other VMs pulled the
     same build; hover a row for its image and digest, click it for the pod's details.
   - Click a pod for details: its version, image, pulled digest, pull status and policy, reason, message,
-    containers and restarts.
+    containers, restarts, **QoS class**, its **conditions** (PodScheduled, Initialized, ContainersReady,
+    Ready) and **its own events**.
 - **What to do:** for each problem, the app suggests a fix, with commands ready to paste
   (see [Recommendations](#recommendations)).
 - **Settings page** (⚙ top right): theme, plus the `config.yaml` options as simple choices: check interval,
@@ -95,9 +105,11 @@ The first check runs at startup. After that it runs every 15 minutes, or wheneve
 **Check all VMs now** / **Check this VM now**.
 
 **Just looking?** Double-click `start-demo.bat` (or run `start.bat --demo`). It shows a simulated fleet
-of 10 VMs running the same simulation project, some with problems (evictions, a bad rollout, disk
-pressure, one VM down, one on an older version), with 24 hours of history. It needs no clusters, and
-adding VMs is turned off in demo mode.
+of 12 VMs shaped after checks of a real one (made-up names, addresses and registry): single-node Talos
+clusters with the same platform and about 100 services each, some with the problems seen there (disk
+pressure with ~100 evicted pods, a crashing Keycloak, pods that cannot be scheduled, a VM that answers 403,
+one on the previous release, a stuck rollout), with 24 hours of history. It needs no clusters, and adding
+VMs is turned off in demo mode.
 
 ## Quick start (macOS)
 
@@ -201,8 +213,8 @@ check. You still need to restart the app after changing `config.yaml`.
 
 | Thing | Unhealthy (red ✕) | Warning (amber !) | Evicted (purple) |
 |---|---|---|---|
-| **Pod** | CrashLoopBackOff, ImagePullBackOff/ErrImagePull, CreateContainerConfigError, OOMKilled now, phase Failed or Unknown | Pending longer than 5 min, Running but not Ready, Terminating, restarted since the last check (noting OOMKilled) | `phase=Failed`, `reason=Evicted` |
-| **Service** | Worst pod is unhealthy, or 0 of N replicas ready | Fewer ready replicas than desired, or a pod has a warning | Evicted pods appear as an "N evicted" badge. They don't turn the service red when its replacement pods are healthy |
+| **Pod** | CrashLoopBackOff, ImagePullBackOff/ErrImagePull, CreateContainerConfigError, OOMKilled now, phase Failed or Unknown | Pending longer than 5 min, Running but not Ready, Terminating, a container crashed and restarted since the last check (noting OOMKilled; a container that exited cleanly with code 0 and was started again, as some sidecars do every hour, is not flagged) | `phase=Failed`, `reason=Evicted` |
+| **Service** | Worst pod is unhealthy, or 0 of N replicas ready | Fewer ready replicas than desired, a pod has a warning, or the Deployment's conditions say its rollout is stuck (`ProgressDeadlineExceeded`) or it cannot create pods (`ReplicaFailure`) | Evicted pods appear as an "N evicted" badge. They don't turn the service red when its replacement pods are healthy |
 | **VM (node)** | NotReady, or not reporting | Memory/Disk/PID pressure, NetworkUnavailable, CPU or memory ≥ 90% | – |
 | **Cluster** | Worst VM or service; **Unreachable** if the API or auth fails | | |
 
@@ -225,8 +237,10 @@ The exception: a VM with `evicted_unhealthy_count` (default 10) evicted pods or 
   - **Pulling:** the pod is still starting.
 
   Two checks compare builds:
-  - **Within a service:** if pods on the same version run different digests (a re-pushed tag), the service
-    gets a warning that names the pods, e.g. "1 of 3 pods runs a different image than the others, though all
+  - **Within a service:** if pods running the same image and tag have different digests (a re-pushed tag),
+    the service gets a warning that names the pods. Pods of different images are never compared, even when
+    they share a tag, and neither are the "(static pods)" (kube-apiserver, kube-scheduler...) or
+    "(standalone pods)" rows, which gather unrelated pods. The warning reads e.g. "1 of 3 pods runs a different image than the others, though all
     are tagged 1.2.0 (web-7d4f-x2k4p)". Hover it to see each digest and the pods running it.
   - **Across VMs:** if a VM runs the usual version but pulled a different digest than most VMs, it is flagged
     as "different build". As with versions, a tie (no clear majority) flags nothing. The VM's status stays

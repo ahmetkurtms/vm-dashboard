@@ -23,7 +23,8 @@ from .podactions import MAX_PODS, DeleteEvicted, delete_evicted
 from .scheduler import Monitor
 from .store import Store
 from .recommendations import Catalog, VMContext, count_all, recommend
-from .vms import NO_NODE, VMDetail, add_drift, add_key_versions, fleet_digests, fleet_versions, vms_of
+from .vms import (NO_NODE, VMDetail, add_drift, add_key_versions, fleet_digests, fleet_key_versions, fleet_versions,
+                  vms_of)
 
 log = logging.getLogger(__name__)
 
@@ -167,9 +168,10 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
                 details.append(vm)  # type: ignore[arg-type]
         fleet = fleet_versions(details)
         digests = fleet_digests(details, fleet)
+        key_fleet = fleet_key_versions(details, settings.key_versions)
         for vm in details:
             add_drift(vm, vm.services, fleet, digests)
-            add_key_versions(vm, vm.services, settings.key_versions, fleet)
+            add_key_versions(vm, vm.services, settings.key_versions, key_fleet)
             vm.fleet_versions = {s.id: fleet[s.id] for s in vm.services if s.id in fleet}
             vm.fleet_digests = {s.id: digests[s.id] for s in vm.services if s.id in digests}
             add_recommendations(vm)

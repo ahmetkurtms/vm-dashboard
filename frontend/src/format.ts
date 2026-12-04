@@ -148,41 +148,60 @@ const BAD_CONTAINER_REASONS = new Set([
   "DeadlineExceeded",
 ]);
 
-/** The only status words the dashboard shows for pods and services. The colour always comes from the
- *  word (never from somewhere else), so a red "Running" cannot happen. The detail (CrashLoopBackOff,
- *  NotReady, ImagePullBackOff...) is in the Reason / Notes column and the tooltip. */
-export type StatusWord = "Running" | "Pending" | "Failed" | "Evicted" | "Completed";
+/** Groups of pod states, for services' status, the pod strip and its filter. A pod itself shows the word
+ *  kubectl shows (podText). OpenLens shows the pod's phase instead (so a crashing pod reads "Running" there).
+ *  "Unavailable" is for services only: down, though none of its pods fails. */
+export type StatusWord = "Running" | "Not ready" | "Pending" | "Failed" | "Unavailable" | "Evicted" | "Completed";
 export const WORD_TONE: Record<StatusWord, Status> = {
   Running: "healthy",
   Completed: "healthy", // a finished CronJob / Job run
-  Pending: "warning", // not started yet, not ready, or shutting down
+  "Not ready": "warning", // running, but its readiness check does not pass (yet)
+  Pending: "warning", // not started yet, or shutting down
   Failed: "unhealthy",
+  Unavailable: "unhealthy", // a service with fewer ready pods than it needs, none of them failing
   Evicted: "evicted",
 };
 
-/** Running: up and ready (restarts are their own column). Pending: not started, not ready or terminating.
- *  Failed: crashing, image cannot be pulled, exited with an error. */
+/** Running: up and ready (restarts are their own column). Not ready: running but not ready.
+ *  Pending: not started yet or terminating. Failed: crashing, image cannot be pulled, exited with an error. */
 export function podWord(p: PodInfo): StatusWord {
   if (p.status === "evicted") return "Evicted";
   if (p.status === "unhealthy") return "Failed";
   if (p.phase === "Succeeded") return "Completed";
-  const ready = p.total_containers > 0 && p.ready_containers >= p.total_containers;
-  if (p.phase === "Running" && ready && p.reason !== "Terminating") return "Running";
+  if (p.phase === "Running" && p.reason !== "Terminating") {
+    const ready = p.total_containers > 0 && p.ready_containers >= p.total_containers;
+    return ready ? "Running" : "Not ready";
+  }
   return "Pending";
 }
 
-/** A service is Failed when it is down or a pod of it fails, Pending when a pod is not ready yet (or fewer
- *  replicas are ready than wanted), else Running. A CronJob / Job is judged by its newest run. */
+/** A pod's status as `kubectl get pods` shows it: Running, CrashLoopBackOff, ImagePullBackOff, Init:0/1,
+ *  ContainerCreating, NotReady, Completed, Terminating, Evicted... (older checks: the group word). */
+export const podText = (p: PodInfo): string => p.status_text || podWord(p);
+
+/** Its colour, which always fits the word: Running / Completed green, Evicted violet, a broken pod red,
+ *  anything on its way (starting, not ready, terminating) amber. A "Running" pod is never red or amber. */
+export function podTone(p: PodInfo): Status {
+  const text = podText(p);
+  if (p.status === "evicted" || text === "Evicted") return "evicted";
+  if (text === "Running" || text === "Completed") return "healthy";
+  return p.status === "unhealthy" ? "unhealthy" : "warning";
+}
+
+/** A service is Failed when a pod of it fails, Unavailable when it is down without a failing pod (its pods are
+ *  not ready, or cannot be created), Not ready when a running pod is not ready,
+ *  Pending when a pod has not started yet (or fewer replicas are ready than wanted), else Running. A CronJob / Job is judged by its newest run. */
 export function serviceWord(s: ServiceInfo): StatusWord {
   const active = s.pods.filter((p) => p.status !== "evicted");
   if (s.kind === "CronJob" || s.kind === "Job") {
     const newest = newestPod(active);
     return newest ? podWord(newest) : "Pending"; // no run yet
   }
-  if (s.status === "unhealthy") return "Failed";
-  if (!active.length) return s.pods.length ? "Evicted" : "Pending";
   const words = active.map(podWord);
+  if (s.status === "unhealthy") return words.includes("Failed") ? "Failed" : "Unavailable";
+  if (!active.length) return s.pods.length ? "Evicted" : "Pending";
   if (words.includes("Failed")) return "Failed";
+  if (words.includes("Not ready")) return "Not ready";
   if (words.includes("Pending") || (s.desired != null && s.ready != null && s.ready < s.desired)) return "Pending";
   return "Running";
 }

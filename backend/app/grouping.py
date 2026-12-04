@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Optional
 
 from .health import classify_service
-from .models import PodInfo, ServiceInfo
+from .models import Condition, PodInfo, ServiceInfo
 from .versions import most_common, workload_version
 
 
@@ -88,6 +88,16 @@ def group_services(
             svc = get(meta.get("namespace", ""), kind, meta.get("name", "?"))
             svc.desired, svc.ready = _replicas(kind, obj)
             svc.version, svc.images = workload_version(obj)
+            spec, st = obj.get("spec") or {}, obj.get("status") or {}
+            if kind == "Deployment":
+                svc.conditions = [Condition(type=c.get("type") or "?", status=c.get("status") or "?",
+                                            reason=c.get("reason"), message=c.get("message"))
+                                  for c in st.get("conditions") or []]
+            elif kind == "CronJob":
+                svc.schedule = spec.get("schedule")
+                svc.suspended = bool(spec.get("suspend"))
+                svc.last_schedule = st.get("lastScheduleTime")
+                svc.active_jobs = len(st.get("active") or [])
 
     deployments = {((o.get("metadata") or {}).get("namespace", ""), (o.get("metadata") or {}).get("name"))
                    for o in workloads.get("Deployment", [])}
