@@ -201,6 +201,9 @@ export interface VMSummary {
   advice_severity: Severity | null;
   advice_count: number;
   kubeconfig_file: string | null; // its file in the app's kubeconfigs/ folder; null when the app cannot remove it
+  kubeconfig_expires_at: string | null; // when that kubeconfig stops working; the app renews it from Navify before
+  kubeconfig_renewing: boolean;
+  kubeconfig_renew_error: string | null; // the last renewal failed; it is tried again
 }
 
 export type Severity = "critical" | "warning" | "info";
@@ -319,6 +322,18 @@ export interface NavifyEdges {
   api_url: string;
   pasted_token: boolean; // signed in with a pasted token rather than kubelogin
 }
+
+/** An edge being added from Navify in the background (the backend keeps going when the dialog or page closes). */
+export interface NavifyJob {
+  id: string; // the edge id
+  name: string;
+  // downloading: Navify builds the kubeconfig (minutes); checking: saved and on the dashboard, its first check runs
+  state: "waiting" | "downloading" | "checking" | "done" | "failed";
+  error: string | null;
+  result: AddKubeconfigResult | null;
+}
+
+export const jobPending = (j: NavifyJob) => j.state !== "done" && j.state !== "failed";
 
 export interface EditableSettings {
   interval_minutes: number;

@@ -16,10 +16,12 @@ from pydantic import BaseModel, Field
 from fastapi.staticfiles import StaticFiles
 
 from .config import DATA_DIR, FRONTEND_DIST, Settings, config_file_path, load_settings, save_config_values
-from .kubeconfigs import MAX_BYTES, KubeconfigCheck, forget_names, inspect_kubeconfig, load_names, save_kubeconfig
+from .kubeconfigs import (MAX_BYTES, KubeconfigCheck, forget_names, forget_source, inspect_kubeconfig, load_names,
+                          replace_kubeconfig, save_kubeconfig)
 from .models import ClusterSnapshot
-from .navify import Navify, NavifyError
+from .navify import ID_RE, Jobs, Navify, NavifyError
 from .podactions import MAX_PODS, DeleteEvicted, delete_evicted
+from .renewal import Renewer
 from .scheduler import Monitor
 from .store import Store
 from .recommendations import Catalog, VMContext, count_all, recommend
@@ -43,6 +45,10 @@ class NavifyTokenIn(BaseModel):
 class NavifyAddIn(BaseModel):
     id: str = Field(max_length=128)
     name: str = Field(max_length=100)  # the edge's name, used as the VM's display name
+
+
+class NavifyJobsIn(BaseModel):
+    edges: list[NavifyAddIn] = Field(min_length=1, max_length=500)
 
 
 class DeleteEvictedIn(BaseModel):
@@ -105,7 +111,11 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
         log.info("watching %d cluster(s)%s", len(monitor.clusters), " (demo data)" if demo else f" from {settings.kubeconfigs}")
         if start_scheduler:
             monitor.start()
+            if renewer:
+                renewer.start()  # renews kubeconfigs that are already too old right away, then keeps watching
         yield
+        if renewer:
+            renewer.stop()
         monitor.stop()
         store.close()
 
@@ -161,10 +171,16 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
 
     def all_vms() -> list[VMDetail]:
         details: list[VMDetail] = []
+        renewals = renewer.states() if renewer else {}
         for ref in monitor.clusters:
             own = own_file(ref)
+            renewal = renewals.get(own.name) if own else None
             for vm in vms_of(latest(ref), detail=True, evicted_limit=settings.evicted_unhealthy_count):
                 vm.kubeconfig_file = own.name if own else None
+                if renewal:
+                    vm.kubeconfig_expires_at = renewal.expires_at
+                    vm.kubeconfig_renewing = renewal.renewing
+                    vm.kubeconfig_renew_error = renewal.error
                 details.append(vm)  # type: ignore[arg-type]
         fleet = fleet_versions(details)
         digests = fleet_digests(details, fleet)
@@ -362,7 +378,10 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
         log.info("added kubeconfig %s (%d context(s))", path.name, len(check.contexts))
         monitor.rediscover()
         added = [c for c in monitor.clusters if Path(c.kubeconfig).resolve() == path.resolve()]
-        snaps = monitor.run_refs(added)
+        return added_result(path, monitor.run_refs(added))
+
+    def added_result(path: Path, snaps: list[ClusterSnapshot]) -> dict:
+        """What adding a kubeconfig answers: its file, and the VMs in it with the result of their first check."""
         vms = [vm for snap in snaps for vm in vms_of(snap, evicted_limit=settings.evicted_unhealthy_count)]
         return {
             "file": path.name,
@@ -404,26 +423,66 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
         navify.set_token(body.token)
         return {"pasted_token": navify.using_pasted_token}
 
-    @app.post("/api/navify/add")
-    def navify_add(body: NavifyAddIn, request: Request) -> dict:
-        """Downloads one edge's kubeconfig from Navify (slow), saves it named after the edge and checks it."""
-        kube_dir = _kubeconfig_guard(request)
-        content = navify_call(lambda: navify.kubeconfig(body.id))
+    def add_edge(edge_id: str, name: str, saved=lambda: None) -> dict:
+        """Downloads one edge's kubeconfig from Navify (slow), saves it named after the edge and checks it.
+        saved() is called once the VM is on the dashboard, before its first check."""
+        kube_dir = Path(settings.kubeconfig_dir)
+        content = navify.kubeconfig(edge_id)
         with save_lock:
             check = inspect_kubeconfig(content, {c.context for c in monitor.clusters}, kube_dir)
             if not check.ok:
                 raise HTTPException(400, " ".join(check.errors))
-            path = save_kubeconfig(kube_dir, content, check, body.name)
-            log.info("added kubeconfig %s from Navify edge %s (%d context(s))", path.name, body.id, len(check.contexts))
+            path = save_kubeconfig(kube_dir, content, check, name, edge_id=edge_id)
+            log.info("added kubeconfig %s from Navify edge %s (%d context(s))", path.name, edge_id, len(check.contexts))
             monitor.rediscover()
             added = [c for c in monitor.clusters if Path(c.kubeconfig).resolve() == path.resolve()]
-        snaps = monitor.run_refs(added)
-        vms = [vm for snap in snaps for vm in vms_of(snap, evicted_limit=settings.evicted_unhealthy_count)]
-        return {
-            "file": path.name,
-            "vms": [{"key": v.key, "cluster_id": v.cluster_id, "node": v.node, "name": v.name, "status": v.status,
-                     "reason": v.reason, "error": v.error} for v in vms],
-        }
+        saved()
+        return added_result(path, monitor.run_refs(added))
+
+    navify_jobs = Jobs(add_edge)
+
+    def renew_file(path: Path, content: str, edge_id: str) -> None:
+        """Writes a kubeconfig renewed from Navify over the old one, then checks its VMs again."""
+        kube_dir = Path(settings.kubeconfig_dir)
+        with save_lock:
+            if not path.exists():
+                raise NavifyError(f"kubeconfigs/{path.name} was removed while it was being renewed.", 410)
+            check = inspect_kubeconfig(content)
+            if not check.ok:
+                raise NavifyError("Navify's new kubeconfig cannot be used: " + " ".join(check.errors))
+            replace_kubeconfig(kube_dir, path, content, check, edge_id)
+            monitor.rediscover()
+            renewed = [c for c in monitor.clusters if Path(c.kubeconfig).resolve() == path.resolve()]
+        monitor.run_refs(renewed)
+
+    # Kubeconfigs from Navify expire (kubeconfig_lifetime_hours): renew them at start-up and while the app runs.
+    renewer = None if demo else Renewer(settings, navify, renew_file)
+
+    @app.post("/api/navify/add")
+    def navify_add(body: NavifyAddIn, request: Request) -> dict:
+        """Adds one edge and answers when it is done (takes minutes). The UI uses /api/navify/jobs instead."""
+        _kubeconfig_guard(request)
+        return navify_call(lambda: add_edge(body.id, body.name))
+
+    @app.get("/api/navify/jobs")
+    def navify_jobs_list() -> list[dict]:
+        """The edges being added in the background, and the ones that finished (until cleared)."""
+        return [j.model_dump() for j in navify_jobs.all()]
+
+    @app.post("/api/navify/jobs")
+    def navify_jobs_start(body: NavifyJobsIn, request: Request) -> list[dict]:
+        """Starts adding the edges in the background and answers right away; poll GET /api/navify/jobs."""
+        _kubeconfig_guard(request)
+        bad = [e.id for e in body.edges if not ID_RE.match(e.id)]
+        if bad:
+            raise HTTPException(400, f"Not a Navify edge id: {bad[0]}")
+        return [j.model_dump() for j in navify_jobs.start([(e.id, e.name) for e in body.edges])]
+
+    @app.delete("/api/navify/jobs")
+    def navify_jobs_clear(request: Request) -> list[dict]:
+        """Forgets the finished jobs (done or failed); jobs still running carry on."""
+        _kubeconfig_guard(request)
+        return [j.model_dump() for j in navify_jobs.clear_finished()]
 
     # ---- removing VMs
 
@@ -441,6 +500,7 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
                                          "not remove it. Delete it there, or remove it from config.yaml.")
             gone = [c for c in monitor.clusters if own_file(c) == path]
             path.unlink(missing_ok=True)
+            forget_source(kube_dir, path.name)
             monitor.rediscover()
             still = {c.context for c in monitor.clusters if Path(c.kubeconfig).resolve().parent == kube_dir.resolve()}
             forget_names(kube_dir, {c.context for c in gone} - still)

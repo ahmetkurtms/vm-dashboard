@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { AddKubeconfigResult, Change, DeleteEvictedResult, EditableSettings, HistoryPoint, KubeconfigCheck, NavifyEdges, Overview, SettingsView, VMDetail } from "./types";
+import { jobPending } from "./types";
+import type { AddKubeconfigResult, Change, DeleteEvictedResult, EditableSettings, HistoryPoint, KubeconfigCheck, NavifyEdges, NavifyJob, Overview, SettingsView, VMDetail } from "./types";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init);
@@ -23,10 +24,12 @@ const json = (body: unknown): RequestInit => ({
 });
 
 export const api = {
-  // Navify: list the edges (signs in first if needed), use a pasted token, add one edge (slow)
+  // Navify: list the edges (signs in first if needed), use a pasted token; edges are added by background jobs
   navifyEdges: () => request<NavifyEdges>("/api/navify/edges", json({})),
   navifyToken: (token: string | null) => request<{ pasted_token: boolean }>("/api/navify/token", json({ token })),
-  navifyAdd: (id: string, name: string) => request<AddKubeconfigResult>("/api/navify/add", json({ id, name })),
+  navifyJobs: () => request<NavifyJob[]>("/api/navify/jobs"),
+  navifyStart: (edges: { id: string; name: string }[]) => request<NavifyJob[]>("/api/navify/jobs", json({ edges })),
+  navifyClearFinished: () => request<NavifyJob[]>("/api/navify/jobs", { ...json({}), method: "DELETE" }),
   overview: () => request<Overview>("/api/overview"),
   vm: (clusterId: string, node: string) =>
     request<VMDetail>(`/api/vms/${encodeURIComponent(clusterId)}/${encodeURIComponent(node)}`),
@@ -79,4 +82,41 @@ export function usePolling<T>(load: () => Promise<T>, everyMs: number, deps: unk
   }, [everyMs, reload, ...deps]);
 
   return { data, error, reload };
+}
+
+/**
+ * The Navify edges being added in the background. Polls while any is still going (also after a page reload),
+ * and calls `onChange` whenever a job moves on, e.g. so the overview shows the VM as soon as it is saved.
+ */
+export function useNavifyJobs(enabled: boolean, onChange: () => void) {
+  const [jobs, setJobs] = useState<NavifyJob[]>([]);
+  const signature = useRef<string | null>(null);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const pending = jobs.some(jobPending);
+
+  const show = useCallback((list: NavifyJob[]) => {
+    setJobs(list);
+    const sig = list.map((j) => `${j.id}:${j.state}`).join(",");
+    if (signature.current !== null && sig !== signature.current) onChangeRef.current();
+    signature.current = sig;
+  }, []);
+
+  const reload = useCallback(async () => {
+    try {
+      show(await api.navifyJobs());
+    } catch {
+      /* the backend is unreachable: the overview already says so */
+    }
+  }, [show]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    reload();
+    if (!pending) return;
+    const t = setInterval(reload, 2000);
+    return () => clearInterval(t);
+  }, [enabled, pending, reload]);
+
+  return { jobs, pending, show, reload };
 }

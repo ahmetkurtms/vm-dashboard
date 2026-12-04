@@ -71,8 +71,8 @@ def group_services(
 ) -> list[ServiceInfo]:
     """
     pods: (raw pod JSON, classified PodInfo) pairs.
-    workloads: kind -> raw objects (Deployment, StatefulSet, DaemonSet, CronJob), so workloads
-               with zero pods (e.g. one that cannot create pods) still get a box.
+    workloads: kind -> raw objects (Deployment, StatefulSet, DaemonSet, CronJob): their replica counts, version
+               and conditions. Workloads with zero pods are returned too; the collector leaves them out.
     """
     services: dict[str, ServiceInfo] = {}
 

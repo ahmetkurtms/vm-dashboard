@@ -9,7 +9,7 @@ and team-edgeplatformcore-* namespaces) and the team's application in team-autoc
 330 pods on 8 cores, 23 GiB of memory and a 98 GiB disk (Talos v1.10.7, Kubernetes v1.33.3). As on the real VMs:
   - thanos-sidecar restarts every hour: a CronJob restarts it and it exits cleanly, so that is not a warning
   - kube-controller-manager and kube-scheduler restarted a few times when the VM booted
-  - execution-engine is scaled to 0 (listed greyed out, not counted as a service)
+  - execution-engine is scaled to 0 (no pods, so not listed)
   - Completed pods of navify-anywhere-operator (and a few others) are left over from earlier restarts
   - a steady "Unable to retrieve some image pull secrets" warning for kernel-edge-agent
 
@@ -25,7 +25,7 @@ Problems start at set times before the app started, so the history strip and cha
   eu-vm-autocu-4106  team-autocu reinstalled 50 min ago: a database secret is missing, services not ready, one crashing
   eu-vm-autocu-4107  still on the previous release (older layout: automation-system-management is a Deployment)
   eu-vm-autocu-4108  simulator 1.2.0.3675723 cannot be pulled (ImagePullBackOff; the rollout is stuck after 10 min);
-                     an admission policy blocks test-nginx; ultracu-prometheus-server was OOMKilled 10 min ago
+                     an admission policy blocks test-nginx (no pods, so not listed); ultracu-prometheus-server was OOMKilled 10 min ago
   eu-vm-autocu-4109  rhapsody cannot be scheduled (not enough CPU); the last regenerate-management-token run failed
   eu-vm-autocu-4110  cordoned for maintenance; regenerate-management-token suspended
   lab-autocu01       bigger VM (45 GiB, 479 GiB disk) with only the platform installed

@@ -28,6 +28,14 @@ type SortMode = "problems" | "name";
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+/** "kubeconfig expires in 3 h 20 min", or "kubeconfig expired 2 h ago". The app renews it from Navify before. */
+function kubeconfigExpiry(iso: string): string {
+  const m = Math.round((Date.parse(iso) - Date.now()) / 60000);
+  if (Number.isNaN(m)) return "";
+  if (m <= 0) return `kubeconfig expired ${timeAgo(iso)}`;
+  return `kubeconfig expires in ${m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`}`;
+}
+
 /** What a delete did, in one or two sentences: what was deleted, then what was not and why. */
 function deleteSummary(r: DeleteEvictedResult): { tone: "ok" | "note" | "error"; text: string } {
   const notDone = r.results.filter((x) => x.outcome !== "deleted" && x.outcome !== "gone");
@@ -174,6 +182,7 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey,
     vm.server_version && `Kubernetes ${vm.server_version}`,
     vm.latency_ms != null && `API ${vm.latency_ms} ms`,
     vm.checked_at && `checked ${timeAgo(vm.checked_at)}`,
+    vm.kubeconfig_renewing ? "renewing kubeconfig…" : vm.kubeconfig_expires_at && kubeconfigExpiry(vm.kubeconfig_expires_at),
   ].filter(Boolean) as string[];
 
   async function remove() {
@@ -271,6 +280,9 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey,
       </section>
 
       {removeError && <div className="error-box">Could not remove the VM: {removeError}</div>}
+      {vm.kubeconfig_renew_error && !vm.kubeconfig_renewing && (
+        <div className="note-box small">Could not renew the kubeconfig from Navify (tried again in a while): {vm.kubeconfig_renew_error}</div>
+      )}
 
       {vm.error && (
         <div className="error-box">

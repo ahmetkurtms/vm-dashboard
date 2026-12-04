@@ -13,18 +13,22 @@ memory only, never written to disk, and never sent anywhere but the Navify API.
 from __future__ import annotations
 
 import json
+import logging
+import queue
 import re
 import threading
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Optional
+from typing import Any, Callable, Literal, Optional
 
 import yaml
 from pydantic import BaseModel
 
 from .config import Settings
 from .execauth import ExecPluginError, SafeExecProvider
+
+log = logging.getLogger(__name__)
 
 ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")  # edge ids are UUIDs; anything else never reaches the URL
 LIST_TIMEOUT = 60.0
@@ -182,3 +186,85 @@ class Navify:
         body = self._get(f"/edges/{urllib.parse.quote(edge_id)}/kubeconfig", {"m2m": "false", "wait": "true"},
                          timeout=self.settings.navify_timeout_seconds)
         return kubeconfig_from(body)
+
+
+# ---- adding edges in the background
+
+JobState = Literal["waiting", "downloading", "checking", "done", "failed"]
+FINISHED = ("done", "failed")
+
+
+class Job(BaseModel):
+    id: str  # the edge id
+    name: str
+    state: JobState = "waiting"  # downloading: Navify builds the kubeconfig; checking: saved, its first check runs
+    error: Optional[str] = None
+    result: Optional[dict] = None  # when done: the saved file and its VMs, as POST /api/kubeconfigs returns them
+
+
+# add(edge_id, name, saved) downloads, saves and checks one edge; it calls saved() once the VM is on the dashboard.
+AddEdge = Callable[[str, str, Callable[[], None]], dict]
+
+
+class Jobs:
+    """Adds edges in the background, a few at a time. Fetching a kubeconfig takes minutes, so the browser starts the
+    jobs and polls them; closing the dialog or the page does not stop them."""
+
+    def __init__(self, add: AddEdge, parallel: int = 3):
+        self._add = add
+        self._parallel = parallel
+        self._jobs: dict[str, Job] = {}  # by edge id, in the order they were asked for
+        self._lock = threading.Lock()
+        self._queue: queue.Queue[str] = queue.Queue()
+        self._workers: list[threading.Thread] = []
+
+    def start(self, edges: list[tuple[str, str]]) -> list[Job]:
+        """Queues (edge id, name) pairs. An edge already waiting or being added is not queued twice; a finished
+        one (e.g. failed) is tried again."""
+        with self._lock:
+            for edge_id, name in edges:
+                old = self._jobs.get(edge_id)
+                if old and old.state not in FINISHED:
+                    continue
+                self._jobs[edge_id] = Job(id=edge_id, name=name)
+                self._queue.put(edge_id)
+            while len(self._workers) < self._parallel:
+                # daemon: a download still waiting on Navify does not keep the app from quitting
+                t = threading.Thread(target=self._work, name=f"navify-{len(self._workers) + 1}", daemon=True)
+                t.start()
+                self._workers.append(t)
+        return self.all()
+
+    def all(self) -> list[Job]:
+        with self._lock:
+            return [j.model_copy() for j in self._jobs.values()]
+
+    def clear_finished(self) -> list[Job]:
+        with self._lock:
+            self._jobs = {k: j for k, j in self._jobs.items() if j.state not in FINISHED}
+        return self.all()
+
+    def _set(self, edge_id: str, **changes: Any) -> None:
+        with self._lock:
+            if edge_id in self._jobs:
+                self._jobs[edge_id] = self._jobs[edge_id].model_copy(update=changes)
+
+    def _work(self) -> None:
+        while True:
+            edge_id = self._queue.get()
+            with self._lock:
+                job = self._jobs.get(edge_id)
+            if job is None or job.state != "waiting":
+                continue
+            self._set(edge_id, state="downloading")
+            try:
+                result = self._add(edge_id, job.name, lambda: self._set(edge_id, state="checking"))
+            except NavifyError as e:
+                self._set(edge_id, state="failed", error=str(e))
+            except Exception as e:  # noqa: BLE001 - a worker must survive anything one job does
+                detail = getattr(e, "detail", None)  # an HTTPException, e.g. the kubeconfig did not pass the check
+                if not detail:
+                    log.exception("adding Navify edge %s failed", edge_id)
+                self._set(edge_id, state="failed", error=str(detail or e) or type(e).__name__)
+            else:
+                self._set(edge_id, state="done", result=result)

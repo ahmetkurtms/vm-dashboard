@@ -1,36 +1,41 @@
-import { KeyRound, Loader2, LogIn, RefreshCw, Search } from "lucide-react";
+import { KeyRound, Loader2, LogIn, RefreshCw, RotateCcw, Search } from "lucide-react";
 import { useState } from "react";
 import { api } from "../api";
-import type { AddKubeconfigResult, NavifyEdge, NavifyEdges } from "../types";
+import { jobPending } from "../types";
+import type { AddKubeconfigResult, NavifyEdge, NavifyEdges, NavifyJob } from "../types";
 import { StatusBadge, StatusIcon } from "./StatusBadge";
 
-const PARALLEL = 3; // kubeconfigs requested from Navify at the same time
-
-type Job =
-  | { state: "waiting" }
-  | { state: "running" }
-  | { state: "done"; result: AddKubeconfigResult }
-  | { state: "failed"; error: string };
-
 interface Props {
-  onAdded: () => void; // a VM was added: refresh the overview
+  jobs: NavifyJob[]; // edges being added in the background, and the ones that finished
+  onJobs: (jobs: NavifyJob[]) => void; // the backend answered with the new list of jobs
   onClose: () => void;
-  onBusy: (busy: boolean) => void; // the dialog must not close while kubeconfigs are being fetched
 }
 
 const vmHref = (v: AddKubeconfigResult["vms"][number]) => `#/vm/${encodeURIComponent(v.cluster_id)}/${encodeURIComponent(v.node ?? "_")}`;
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** Pick VMs from Navify's edge list, then fetch and add their kubeconfigs. */
-export function NavifyPicker({ onAdded, onClose, onBusy }: Props) {
+const JOB_TEXT: Record<NavifyJob["state"], string> = {
+  waiting: "Waiting…",
+  downloading: "Getting the kubeconfig from Navify…",
+  checking: "Saved; checking the VM…",
+  done: "",
+  failed: "",
+};
+
+/**
+ * Pick VMs from Navify's edge list, then add them. The backend fetches the kubeconfigs in the background,
+ * so this window can be closed (or the page reloaded) while they come in.
+ */
+export function NavifyPicker({ jobs, onJobs, onClose }: Props) {
   const [data, setData] = useState<NavifyEdges | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [jobs, setJobs] = useState<Record<string, Job> | null>(null);
+  const [view, setView] = useState<"jobs" | "pick">(jobs.length ? "jobs" : "pick");
   const [tokenOpen, setTokenOpen] = useState(false);
   const [token, setToken] = useState("");
+  const pendingIds = new Set(jobs.filter(jobPending).map((j) => j.id));
 
   async function load() {
     setLoading(true);
@@ -59,27 +64,37 @@ export function NavifyPicker({ onAdded, onClose, onBusy }: Props) {
     }
   }
 
-  async function addSelected() {
-    if (!data) return;
-    const picked = data.edges.filter((e) => selected.has(e.id));
-    const state: Record<string, Job> = Object.fromEntries(picked.map((e) => [e.id, { state: "waiting" } as Job]));
-    setJobs({ ...state });
-    onBusy(true);
-    const queue = [...picked];
-    const worker = async () => {
-      for (let edge = queue.shift(); edge; edge = queue.shift()) {
-        setJobs((j) => ({ ...j, [edge!.id]: { state: "running" } }));
-        try {
-          const result = await api.navifyAdd(edge.id, edge.name);
-          setJobs((j) => ({ ...j, [edge!.id]: { state: "done", result } }));
-          onAdded();
-        } catch (e) {
-          setJobs((j) => ({ ...j, [edge!.id]: { state: "failed", error: message(e) } }));
-        }
+  async function start(edges: { id: string; name: string }[]) {
+    setError(null);
+    try {
+      onJobs(await api.navifyStart(edges.map(({ id, name }) => ({ id, name }))));
+      setSelected(new Set());
+      setView("jobs");
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+
+  async function addMore() {
+    setError(null);
+    if (!jobs.some(jobPending)) {
+      try {
+        onJobs(await api.navifyClearFinished());
+      } catch {
+        /* only tidying up */
       }
-    };
-    await Promise.all(Array.from({ length: Math.min(PARALLEL, picked.length) }, worker));
-    onBusy(false);
+    }
+    setView("pick");
+    load();
+  }
+
+  async function finish() {
+    try {
+      onJobs(await api.navifyClearFinished()); // seen: forget the finished ones
+    } catch {
+      /* only tidying up */
+    }
+    onClose();
   }
 
   const tokenForm = (
@@ -124,36 +139,41 @@ export function NavifyPicker({ onAdded, onClose, onBusy }: Props) {
   );
 
   // ---- adding: one row per picked VM, with its progress
-  if (jobs) {
-    const entries = Object.entries(jobs);
-    const pending = entries.filter(([, j]) => j.state === "waiting" || j.state === "running").length;
-    const names = Object.fromEntries((data?.edges ?? []).map((e) => [e.id, e.name]));
+  if (view === "jobs" && jobs.length) {
+    const pending = pendingIds.size;
+    const done = jobs.filter((j) => j.state === "done").length;
     return (
       <>
         <div className={`note-box small ${pending ? "" : "ok-box"}`}>
           {pending
-            ? `Getting ${pending} kubeconfig(s) from Navify. Navify builds each one on request, which can take a few minutes; keep this window open.`
-            : `Done: ${entries.filter(([, j]) => j.state === "done").length} of ${entries.length} VM(s) added. They are checked every interval from now on.`}
+            ? `Getting ${pending} kubeconfig(s) from Navify. Navify builds each one on request, which can take a few minutes. ` +
+              "You can close this window: they keep coming in the background, and each VM shows up on the dashboard as soon as it is saved."
+            : `Done: ${done} of ${jobs.length} VM(s) added. They are checked every interval from now on.`}
         </div>
+        {error && <div className="error-box small">{error}</div>}
         <ul className="list navify-jobs">
-          {entries.map(([id, j]) => (
-            <li key={id} className="list-row">
-              {j.state === "running" || j.state === "waiting" ? (
-                <Loader2 size={18} className={j.state === "running" ? "spin faint" : "faint"} aria-hidden />
+          {jobs.map((j) => (
+            <li key={j.id} className="list-row">
+              {jobPending(j) ? (
+                <Loader2 size={18} className={j.state === "waiting" ? "faint" : "spin faint"} aria-hidden />
               ) : (
                 <StatusIcon status={j.state === "done" ? "healthy" : "unhealthy"} size={18} />
               )}
               <div className="list-main">
-                <strong>{names[id] ?? id}</strong>
+                <strong>{j.name}</strong>
                 <div className="small muted">
-                  {j.state === "waiting" && "Waiting…"}
-                  {j.state === "running" && "Getting the kubeconfig from Navify…"}
-                  {j.state === "done" && `Saved as kubeconfigs/${j.result.file}`}
+                  {JOB_TEXT[j.state]}
+                  {j.state === "done" && j.result && `Saved as kubeconfigs/${j.result.file}`}
                   {j.state === "failed" && <span className="text-unhealthy">{j.error}</span>}
                 </div>
               </div>
+              {j.state === "failed" && (
+                <button className="btn small-btn" onClick={() => start([j])} title="Ask Navify for this kubeconfig again">
+                  <RotateCcw size={14} aria-hidden /> Retry
+                </button>
+              )}
               {j.state === "done" &&
-                j.result.vms.map((v) => (
+                j.result?.vms.map((v) => (
                   <span key={v.key} className="toolbar">
                     <StatusBadge status={v.status} size="sm" title={v.error ?? v.reason ?? undefined} />
                     <a className="btn small-btn" href={vmHref(v)} onClick={onClose}>
@@ -165,25 +185,29 @@ export function NavifyPicker({ onAdded, onClose, onBusy }: Props) {
           ))}
         </ul>
         <footer className="modal-foot">
-          {!pending && (
-            <button
-              className="btn"
-              onClick={() => {
-                setJobs(null);
-                setSelected(new Set());
-                load();
-              }}
-            >
-              Add more
+          <button className="btn" onClick={addMore}>
+            Add more
+          </button>
+          {pending ? (
+            <button className="btn primary" onClick={onClose} title="The VMs keep being added in the background">
+              Close
+            </button>
+          ) : (
+            <button className="btn primary" onClick={finish}>
+              Done
             </button>
           )}
-          <button className="btn primary" onClick={onClose} disabled={pending > 0}>
-            {pending ? "Adding…" : "Done"}
-          </button>
         </footer>
       </>
     );
   }
+
+  const progressButton = jobs.length > 0 && (
+    <button className="btn" onClick={() => setView("jobs")}>
+      {pendingIds.size > 0 && <Loader2 size={14} className="spin" aria-hidden />}
+      {pendingIds.size > 0 ? `Adding ${pendingIds.size}…` : "Progress"}
+    </button>
+  );
 
   // ---- before the list is loaded
   if (!data) {
@@ -203,6 +227,7 @@ export function NavifyPicker({ onAdded, onClose, onBusy }: Props) {
         {error && <div className="error-box small">{error}</div>}
         {tokenForm}
         <footer className="modal-foot">
+          {progressButton}
           <button className="btn" onClick={onClose}>
             Cancel
           </button>
@@ -214,7 +239,7 @@ export function NavifyPicker({ onAdded, onClose, onBusy }: Props) {
   // ---- the list
   const q = query.trim().toLowerCase();
   const shown = data.edges.filter((e) => !q || e.name.toLowerCase().includes(q));
-  const selectable = shown.filter((e) => !e.added);
+  const selectable = shown.filter((e) => !e.added && !pendingIds.has(e.id));
   const allShownSelected = selectable.length > 0 && selectable.every((e) => selected.has(e.id));
   const toggle = (e: NavifyEdge) =>
     setSelected((prev) => {
@@ -256,13 +281,20 @@ export function NavifyPicker({ onAdded, onClose, onBusy }: Props) {
             <span>Select all{q ? " shown" : ""} ({selectable.length})</span>
           </label>
         )}
-        {shown.map((e) => (
-          <label key={e.id} className={`navify-row ${e.added ? "added" : ""}`} title={e.added ? "Already on the dashboard" : e.id}>
-            <input type="checkbox" checked={selected.has(e.id)} disabled={e.added} onChange={() => toggle(e)} />
-            <span className="navify-name">{e.name}</span>
-            {e.added && <span className="chip plain">already added</span>}
-          </label>
-        ))}
+        {shown.map((e) => {
+          const adding = pendingIds.has(e.id);
+          return (
+            <label
+              key={e.id}
+              className={`navify-row ${e.added || adding ? "added" : ""}`}
+              title={e.added ? "Already on the dashboard" : adding ? "Being added in the background" : e.id}
+            >
+              <input type="checkbox" checked={selected.has(e.id)} disabled={e.added || adding} onChange={() => toggle(e)} />
+              <span className="navify-name">{e.name}</span>
+              {e.added ? <span className="chip plain">already added</span> : adding && <span className="chip plain">adding…</span>}
+            </label>
+          );
+        })}
         {shown.length === 0 && (
           <div className="faint small navify-empty">
             {data.edges.length ? "No VM matches the filter." : `No Navify edge has a name containing ${data.filters.map((f) => `"${f}"`).join(" or ")}.`}
@@ -274,10 +306,15 @@ export function NavifyPicker({ onAdded, onClose, onBusy }: Props) {
         <span className="muted small foot-note">
           {data.edges.length} VM(s) named {data.filters.map((f) => `${f}…`).join(" or ")}. Kubeconfigs are saved only on this computer.
         </span>
+        {progressButton}
         <button className="btn" onClick={onClose}>
           Cancel
         </button>
-        <button className="btn primary" onClick={addSelected} disabled={selected.size === 0}>
+        <button
+          className="btn primary"
+          onClick={() => start(data.edges.filter((e) => selected.has(e.id) && !pendingIds.has(e.id)))}
+          disabled={selected.size === 0}
+        >
           {selected.size > 1 ? `Add ${selected.size} VMs` : "Add VM"}
         </button>
       </footer>

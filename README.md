@@ -10,9 +10,10 @@ Kubernetes desktop client. It reads ordinary kubeconfig files and runs a read-on
   flagged when it runs a service at a different version from most other VMs; when there is no majority (for
   example 2 VMs on 2 versions) nothing is flagged, since no VM is the odd one out. The app follows the system
   light/dark theme or one you pick.
-- **Scaled to 0:** a workload that still exists but asks for no pods (`kubectl scale --replicas=0`, or a
-  DaemonSet that fits no node) runs nothing, so it is not listed and not counted among the VM's services
-  (OpenLens shows no pod for it either).
+- **Workloads without pods:** a workload that has no pods at all is not listed, not counted among the VM's
+  services and does not affect the VM's status (OpenLens shows no pod for it either). That covers workloads
+  scaled to 0 (`kubectl scale --replicas=0`), DaemonSets that fit no node, CronJobs with no runs left, and
+  workloads that cannot create their pods (e.g. refused by an admission policy).
 - **VM page:**
   - **Software Version** and **Language Pack Version** at the top: the versions of `automation-system-management`
     and `static-content-server` on that VM (set by `key_versions`), in amber when most VMs run another one.
@@ -143,8 +144,10 @@ delete its file from that folder.
    marked *already added*.
 2. Tick the VMs to add (or **Select all**), then click **Add**. For each one the app downloads its
    kubeconfig (`GET /edges/{id}/kubeconfig?m2m=false&wait=true`), saves it in `kubeconfigs/` under the VM's
-   name, and checks it. Navify builds each kubeconfig on request, so this can take a few minutes. Keep
-   the dialog open until it says Done. Up to 3 VMs are fetched at the same time.
+   name, and checks it. Navify builds each kubeconfig on request, so this can take a few minutes. It runs
+   in the background: you can close the dialog (or reload the page) and keep working. Each VM shows up on the
+   dashboard as soon as it is saved, and **Adding N VMs…** in the top bar reopens the progress. Up to 3 VMs
+   are fetched at the same time; a failed one can be retried from there.
 
 Signing in uses kubelogin, the same login as the VMs' kubeconfigs: the app runs
 `kubectl oidc-login get-token` with Navify's issuer and client id (`navify_oidc_issuer_url`,
@@ -154,6 +157,31 @@ login is reused, so kubectl and kubelogin must be installed (see [Requirements](
 If Navify refuses that token, click **Use a token instead** and paste a Control Plane API token
 (`na-cpapi-…`, from the Control Plane Console: **Tokens > Create Token**). A pasted token is kept in the app's memory only. It is never saved to disk, it is only
 sent to the Navify API, and it is forgotten when the app stops.
+
+### Kubeconfig renewal
+
+A kubeconfig from Navify only works for 16 hours. Its last line says when it expires, and the VM's edge id
+is in that line, in the cluster name and in the server address:
+
+```yaml
+# Temporary access to cluster ch-vm-autocu-6932(f893a706-…). Will expire in 16.0 hours at 2026-12-02T23:26:57Z
+```
+
+The app reads both from the file itself, so this works the same for kubeconfigs pulled from Navify, uploaded,
+pasted or dropped into `kubeconfigs/` by hand. It also records when each one was saved, in
+`kubeconfigs/.kubeconfig-sources.json`. If a kubeconfig has no expiry line, it counts as expiring 16 hours
+(`kubeconfig_lifetime_hours`) after it was saved.
+
+When the app starts, and then every 5 minutes while it runs, it checks each kubeconfig. One that is due is
+downloaded again from Navify with its edge id. By default that happens 30 minutes before it expires
+(`kubeconfig_renew_early_minutes`). The new kubeconfig is compared with the current one: until the old one
+expires, Navify may hand back the same kubeconfig. Only a different kubeconfig that expires later replaces the
+file, and that VM is then checked again. Otherwise the file is left alone and the app asks again 5 minutes
+later.
+
+The VM page shows when the kubeconfig expires. It also says so if a renewal fails, for example because you are
+not signed in or the kubeconfig names no Navify edge; the app then tries again later. Renewal uses the same
+Navify sign-in as **+ Add VM › From Navify**.
 
 Things to know about adding from the browser:
 
@@ -202,6 +230,8 @@ Copy `config.example.yaml` to `config.yaml`. Every setting is optional.
 | `navify_oidc_issuer_url`, `navify_oidc_client_id` | `…/auth`, `edge-k8s-api` | The login used to sign in to that API (through kubelogin) |
 | `navify_name_filters` | `ch-vm-`, `tr-ist-` | Only Navify edges whose name contains one of these are listed |
 | `navify_timeout_seconds` | 600 | How long to wait for Navify to build one kubeconfig |
+| `kubeconfig_lifetime_hours` | 16 | How long a kubeconfig in `kubeconfigs/` works when it does not say when it expires (Navify's do) |
+| `kubeconfig_renew_early_minutes` | 30 | Start renewing from Navify this long before a kubeconfig expires (0: when it expires) |
 | `recommendations_file` | `recommendations.yaml` | The advice shown under What to do |
 | `default_namespace` | `team-autocu` | The namespace the VM page's service list starts on. A VM without it starts on all namespaces |
 | `key_versions` | Software Version: `automation-system-management`, Language Pack Version: `static-content-server` | Versions shown at the top of each VM page: a label and the service (by name) whose version it is. Flagged in amber when most VMs run another version |

@@ -1,7 +1,7 @@
 import { X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
-import type { AddKubeconfigResult, KubeconfigCheck } from "../types";
+import type { AddKubeconfigResult, KubeconfigCheck, NavifyJob } from "../types";
 import { NavifyPicker } from "./NavifyPicker";
 import { StatusBadge } from "./StatusBadge";
 
@@ -11,12 +11,13 @@ const MAX_BYTES = 1024 * 1024;
 interface Props {
   onClose: () => void;
   onAdded: () => void;
+  navifyJobs: NavifyJob[]; // edges being added from Navify in the background
+  onNavifyJobs: (jobs: NavifyJob[]) => void;
 }
 
 /** Add VMs: pick them from Navify, or give a kubeconfig (upload a file or paste its text). */
-export function AddVMDialog({ onClose, onAdded }: Props) {
+export function AddVMDialog({ onClose, onAdded, navifyJobs, onNavifyJobs }: Props) {
   const [mode, setMode] = useState<Mode>("navify");
-  const [navifyBusy, setNavifyBusy] = useState(false); // kubeconfigs are being fetched from Navify
   const [content, setContent] = useState("");
   const [fileName, setFileName] = useState<string | null>(null);
   const [displayName, setDisplayName] = useState("");
@@ -27,7 +28,7 @@ export function AddVMDialog({ onClose, onAdded }: Props) {
   const [result, setResult] = useState<AddKubeconfigResult | null>(null);
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
-  const busy = saving || navifyBusy;
+  const busy = saving; // Navify downloads run in the background, so they never keep the dialog open
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && !busy && onClose();
@@ -161,7 +162,7 @@ export function AddVMDialog({ onClose, onAdded }: Props) {
             </div>
 
             {mode === "navify" ? (
-              <NavifyPicker onAdded={onAdded} onClose={onClose} onBusy={setNavifyBusy} />
+              <NavifyPicker jobs={navifyJobs} onJobs={onNavifyJobs} onClose={onClose} />
             ) : (
               <>
               {mode === "file" ? (

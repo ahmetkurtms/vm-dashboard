@@ -201,7 +201,9 @@ def build_snapshot(snap: ClusterSnapshot, raw: RawState, settings: Settings, pre
 
     workloads = {kind: list(filter(keep, items)) for kind, items in raw.workloads.items()}
     owner_index = build_owner_index(list(filter(keep, raw.replicasets)), list(filter(keep, raw.jobs)))
-    services: list[ServiceInfo] = group_services(classified, owner_index, workloads)
+    # A workload with no pods at all (scaled to 0, or one that cannot create its pods) runs nothing on the VM:
+    # like OpenLens' pod list, it is not shown, not counted and does not decide the VM's status.
+    services: list[ServiceInfo] = [s for s in group_services(classified, owner_index, workloads) if s.pods]
     events = _events(list(filter(keep, raw.events)), now)
 
     snap.nodes, snap.services, snap.events = nodes, services, events

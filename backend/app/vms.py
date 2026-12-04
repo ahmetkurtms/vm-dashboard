@@ -69,6 +69,10 @@ class VMSummary(BaseModel):
     advice_severity: Optional[str] = None
     advice_count: int = 0
     kubeconfig_file: Optional[str] = None  # its file in the app's kubeconfigs/ folder; set only when it can be removed
+    # That file's renewal from Navify (only for files in the app's folder)
+    kubeconfig_expires_at: Optional[str] = None  # when the kubeconfig stops working (it is renewed before)
+    kubeconfig_renewing: bool = False
+    kubeconfig_renew_error: Optional[str] = None  # the last renewal failed; it is tried again
 
 
 class VMDetail(VMSummary):

@@ -68,3 +68,10 @@ navify_name_filters:
   - ch-vm-
   - tr-ist-
 navify_timeout_seconds: 600
+
+# Kubeconfigs in kubeconfigs/ are renewed from Navify (with the edge id written in them) before they expire: at
+# start-up, and while the app runs (checked every 5 minutes). Navify's kubeconfigs say when they expire; one that
+# does not counts as expiring kubeconfig_lifetime_hours after it was saved. Renewing starts
+# kubeconfig_renew_early_minutes before that; a new kubeconfig replaces the file only if it differs and lasts longer.
+kubeconfig_lifetime_hours: 16
+kubeconfig_renew_early_minutes: 30
