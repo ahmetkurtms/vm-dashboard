@@ -713,3 +713,8 @@ button.chip:hover { background: var(--surface-hover); }
 .pod-rows thead .pod-cell { font-weight: 600; }
 .pod-rows .pod-cell { font-weight: 500; }
 .pod-rows thead th { text-transform: none; letter-spacing: 0; }
+
+/* a message with a dismiss button on the right (e.g. what deleting evicted pods did) */
+.dismissable { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 6px; padding-bottom: 6px; }
+.svc-delete-row td { padding-top: 8px; padding-bottom: 10px; }
+.svc-delete-row .pod-cell { display: flex; align-items: center; gap: 10px; }

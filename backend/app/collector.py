@@ -1,4 +1,4 @@
-"""Reads one cluster's state (read-only) and turns it into a ClusterSnapshot.
+"""Reads one cluster's state (read-only) and turns it into a ClusterSnapshot. (Deleting evicted pods is in podactions.)
 
 Two steps, so the demo can feed simulated raw state through exactly the same rules:
   fetch_raw()       Kubernetes API  -> RawState (raw JSON, as `kubectl get -o json` returns it)

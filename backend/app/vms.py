@@ -83,6 +83,7 @@ class VMDetail(VMSummary):
     shared_cluster: bool = False  # True when other VMs are in the same cluster
     recommendations: list[Recommendation] = Field(default_factory=list)
     recommendations_error: Optional[str] = None
+    can_delete_evicted: bool = False  # the VM page offers deleting its evicted pods (setting on, app on 127.0.0.1)
 
 
 def _services_on(snap: ClusterSnapshot, node: str) -> list[ServiceInfo]:

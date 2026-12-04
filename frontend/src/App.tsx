@@ -164,6 +164,7 @@ export default function App() {
             defaultNamespace={o?.default_namespace ?? ""}
             refreshKey={refreshKey + (o?.last_run_at ? Date.parse(o.last_run_at) : 0)}
             allVMs={o?.vms ?? []}
+            onChanged={() => overview.reload()}
             onRemoved={() => {
               window.location.hash = "#/";
               overview.reload();

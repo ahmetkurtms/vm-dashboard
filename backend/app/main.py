@@ -19,6 +19,7 @@ from .config import DATA_DIR, FRONTEND_DIST, Settings, config_file_path, load_se
 from .kubeconfigs import MAX_BYTES, KubeconfigCheck, forget_names, inspect_kubeconfig, load_names, save_kubeconfig
 from .models import ClusterSnapshot
 from .navify import Navify, NavifyError
+from .podactions import MAX_PODS, DeleteEvicted, delete_evicted
 from .scheduler import Monitor
 from .store import Store
 from .recommendations import Catalog, VMContext, count_all, recommend
@@ -43,6 +44,10 @@ class NavifyAddIn(BaseModel):
     name: str = Field(max_length=100)  # the edge's name, used as the VM's display name
 
 
+class DeleteEvictedIn(BaseModel):
+    service: Optional[str] = Field(None, max_length=600)  # a service id (namespace/Kind/name); None: the whole VM
+
+
 class SettingsIn(BaseModel):
     """Settings that can be changed from the Settings page. Paths (kubeconfigs, extra_path) are not here on
     purpose: they decide which files are read and which login programs run, so they stay in config.yaml."""
@@ -55,6 +60,7 @@ class SettingsIn(BaseModel):
     pending_grace_minutes: Optional[float] = Field(None, ge=0, le=1440)
     usage_warning_percent: Optional[float] = Field(None, gt=0, le=100)
     evicted_unhealthy_count: Optional[int] = Field(None, ge=1, le=1000)
+    allow_deleting_evicted_pods: Optional[bool] = None
     max_parallel_clusters: Optional[int] = Field(None, ge=1, le=64)
     exclude_namespaces: Optional[list[str]] = Field(None, max_length=500)
     display_names: Optional[dict[str, str]] = None  # cluster id -> name; "" resets to the default name
@@ -65,7 +71,7 @@ EDITABLE = list(SettingsIn.model_fields)
 
 # Fields of a VM detail that the overview does not need.
 DETAIL_ONLY = {"services", "events", "namespaces", "node_info", "fleet_versions", "fleet_digests", "recommendations",
-               "recommendations_error", "partial_errors", "duration_ms", "shared_cluster"}
+               "recommendations_error", "partial_errors", "duration_ms", "shared_cluster", "can_delete_evicted"}
 
 
 def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True, demo: bool = False,
@@ -87,9 +93,11 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
         store = Store(settings.db_path)
         fleet.seed_history(store, settings)
         monitor = Monitor(settings, store, fleet.refs, fleet.collect)
+        delete_pods: DeleteEvicted = fleet.delete_evicted  # pretends: hides the pods until a restart
     else:
         store = Store(settings.db_path)
         monitor = Monitor(settings, store)
+        delete_pods = delete_evicted
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -127,6 +135,7 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
         return snap
 
     catalog = Catalog(settings.recommendations_file)
+    delete_lock = threading.Lock()  # one pod deletion request at a time
 
     def add_recommendations(vm: VMDetail) -> None:
         rules, vm.recommendations_error = catalog.get()
@@ -191,7 +200,51 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
         vm = next((v for v in all_vms() if v.key == key), None)
         if vm is None:
             raise HTTPException(404, "Unknown VM")
+        vm.can_delete_evicted = settings.allow_deleting_evicted_pods and local_only and vm.reachable
         return vm
+
+    @app.post("/api/vms/{cluster_id}/{node}/delete-evicted")
+    def delete_evicted_pods(cluster_id: str, node: str, body: DeleteEvictedIn, request: Request) -> dict:
+        """Deletes the evicted pods the VM page shows (one service's, or all of the VM's), then checks the VM again.
+        Each pod is deleted only if it is still evicted. With demo data nothing is deleted: the pods are hidden."""
+        if not settings.allow_deleting_evicted_pods:
+            raise HTTPException(403, "Deleting evicted pods is turned off in the settings.")
+        if not local_only:
+            raise HTTPException(403, "Pods can only be deleted when the app listens on 127.0.0.1.")
+        if not request.headers.get("content-type", "").startswith("application/json"):
+            raise HTTPException(415, "Send the request as JSON.")
+        ref = monitor.get_ref(cluster_id)
+        if ref is None:
+            raise HTTPException(404, "Unknown VM")
+        vm = next((v for v in vms_of(latest(ref), detail=True) if v.node == (node if node != NO_NODE else None)), None)
+        if vm is None:
+            raise HTTPException(404, "Unknown VM")
+        services = vm.services
+        if body.service is not None:
+            services = [s for s in services if s.id == body.service]
+            if not services:
+                raise HTTPException(404, "Unknown service")
+        # the evicted pods of the VM's last check: what the page showed when the user chose to delete them
+        pods = [(p.namespace, p.name) for s in services for p in s.pods if p.status == "evicted"]
+        if len(pods) > MAX_PODS:
+            raise HTTPException(400, f"Too many pods at once ({len(pods)}); delete at most {MAX_PODS} per request.")
+        if not pods:
+            return {"results": [], "deleted": 0, "demo": demo}
+        with delete_lock:
+            try:
+                results = delete_pods(ref, settings, pods)
+            except Exception as e:  # cannot reach the cluster at all: nothing was deleted
+                log.warning("deleting evicted pods on %s failed: %s", vm.key, e)
+                raise HTTPException(502, f"Could not reach the VM, nothing was deleted: {getattr(e, 'error', None) or e}")
+        done = [r for r in results if r.outcome in ("deleted", "gone")]
+        log.info("%s %d of %d evicted pod(s) on %s%s: %s", "hid (demo)" if demo else "deleted", len(done), len(pods),
+                 vm.key, f" ({body.service})" if body.service else "", ", ".join(f"{r.namespace}/{r.name}" for r in done))
+        for r in results:
+            if r.outcome not in ("deleted", "gone"):
+                log.info("  not deleted: %s/%s: %s (%s)", r.namespace, r.name, r.outcome, r.detail)
+        if done:
+            monitor.run_one(cluster_id)  # the page shows the pods gone (and the VM's status) right away
+        return {"results": [r.model_dump() for r in results], "deleted": len(done), "demo": demo}
 
     @app.get("/api/clusters/{cluster_id}", response_model=ClusterSnapshot)
     def cluster(cluster_id: str) -> ClusterSnapshot:

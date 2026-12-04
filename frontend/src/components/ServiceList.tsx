@@ -1,4 +1,4 @@
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, Trash2 } from "lucide-react";
 import { Fragment, type MouseEvent, useState } from "react";
 import { age, clockTime, containerTone, IMAGE_LABEL, newestPod, podWord, serviceWord, shortDigest, ver, WORD_TONE } from "../format";
 import type { StatusWord } from "../format";
@@ -15,6 +15,8 @@ interface Props {
   onPodClick: (pod: PodInfo) => void;
   onlyProblems: boolean;
   checkedAt: string | null; // the VM's last check: pod ages are measured then
+  onDeleteEvicted?: (s: ServiceInfo) => void; // set when the VM's evicted pods may be deleted
+  deleting?: string | null; // the service whose evicted pods are being deleted ("" = the whole VM)
 }
 
 const MAX_SQUARES = 30;
@@ -83,7 +85,7 @@ function Containers({ pods, onPodClick }: { pods: PodInfo[]; onPodClick: (pod: P
  * the status in Kubernetes words (Running, Pending, CrashLoopBackOff...). Click a row to see its pods; click a
  * pod or a container square for its details.
  */
-export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, onAdvice, onPodClick, onlyProblems, checkedAt }: Props) {
+export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, onAdvice, onPodClick, onlyProblems, checkedAt, onDeleteEvicted, deleting = null }: Props) {
   const [open, setOpen] = useState<Set<string>>(new Set());
   const toggle = (id: string) =>
     setOpen((prev) => {
@@ -261,6 +263,28 @@ export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, 
                             <tr>
                               <td colSpan={7} className="faint small">
                                 <span className="pod-cell">+{hidden} healthy pod(s) hidden</span>
+                              </td>
+                            </tr>
+                          )}
+                          {onDeleteEvicted && s.evicted_count > 0 && (
+                            <tr className="svc-delete-row">
+                              <td colSpan={7}>
+                                <span className="pod-cell">
+                                  <button
+                                    type="button"
+                                    className="btn small-btn danger"
+                                    disabled={deleting !== null}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onDeleteEvicted(s);
+                                    }}
+                                    title={`Delete the evicted pods of ${s.name}. Its running pods are not touched.`}
+                                  >
+                                    <Trash2 size={15} aria-hidden />{" "}
+                                    {deleting === s.id ? "Deleting…" : `Delete ${s.evicted_count} evicted pod${s.evicted_count === 1 ? "" : "s"}`}
+                                  </button>
+                                  <span className="small faint">They have already stopped; this removes what is left of them.</span>
+                                </span>
                               </td>
                             </tr>
                           )}
