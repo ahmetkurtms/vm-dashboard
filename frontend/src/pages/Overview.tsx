@@ -4,7 +4,7 @@ import { Donut, type Slice } from "../components/Donut";
 import { MiniMeter } from "../components/Meter";
 import { StatusBadge } from "../components/StatusBadge";
 import { usePersistent } from "../hooks";
-import { driftText, mostCommon, STATUS_LABEL, timeAgo, ver } from "../format";
+import { mostCommon, STATUS_LABEL, timeAgo, ver } from "../format";
 import type { KeyVersion, Overview as OverviewData, Status, VMSummary } from "../types";
 import { defaultDir, needsAttention, SORT_LABEL, sortVMs, type SortDir, type SortKey } from "../vmSort";
 
@@ -87,13 +87,7 @@ function IssueChips({ vm, evictedLimit, critical, max = 4 }: { vm: VMSummary; ev
       title: `${c.pods_evicted} evicted pod(s)${tooMany ? `: ${evictedLimit} or more make a VM unhealthy` : ""}`,
     });
   }
-  if (vm.version_drift.length)
-    chips.push({
-      key: "vd",
-      status: null,
-      text: `≠ ${vm.version_drift.length} version${vm.version_drift.length > 1 ? "s" : ""}`,
-      title: vm.version_drift.map(driftText).join("\n"),
-    });
+  // versions that differ from most VMs are not listed here: often intended, and the VM page shows them
   if (!chips.length) {
     // healthy, but maybe a note such as "Cordoned" or "High CPU (92%)"
     if (vm.reason && vm.reason !== "All healthy")

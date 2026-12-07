@@ -25,9 +25,10 @@ const STATUS_RANK: Record<Status, number> = { healthy: 0, pending: 1, evicted: 2
 export const issueCount = (v: VMSummary) =>
   v.counts.services_unhealthy + v.counts.services_warning + v.counts.pods_evicted + v.bad_conditions.length;
 
-/** A VM worth a look: not healthy, or healthy with evicted/warning pods, a node warning (e.g. high CPU) or a version that differs. */
+/** A VM worth a look: not healthy, or healthy with evicted/warning pods or a node warning (e.g. high CPU). A version
+ * that differs from most VMs is not counted: it is often intended, and the VM page shows it. */
 export const needsAttention = (v: VMSummary) =>
-  STATUS_RANK[v.status] >= 2 || issueCount(v) > 0 || v.counts.pods_warning > 0 || v.counts.nodes_warning > 0 || v.version_drift.length > 0;
+  STATUS_RANK[v.status] >= 2 || issueCount(v) > 0 || v.counts.pods_warning > 0 || v.counts.nodes_warning > 0;
 
 function value(v: VMSummary, k: SortKey): number | string | null {
   switch (k) {

@@ -25,8 +25,8 @@ from .renewal import Renewer
 from .scheduler import Monitor
 from .store import Store
 from .recommendations import Catalog, VMContext, count_all, recommend
-from .vms import (NO_NODE, VMDetail, add_drift, add_key_versions, fleet_digests, fleet_key_versions, fleet_versions,
-                  vms_of)
+from .vms import (NO_NODE, VMDetail, add_drift, add_key_versions, add_version_spread, fleet_digests,
+                  fleet_key_versions, fleet_spread, fleet_versions, vms_of)
 
 log = logging.getLogger(__name__)
 
@@ -80,8 +80,9 @@ EDITABLE = list(SettingsIn.model_fields)
 
 
 # Fields of a VM detail that the overview does not need.
-DETAIL_ONLY = {"services", "events", "namespaces", "node_info", "fleet_versions", "fleet_digests", "recommendations",
-               "recommendations_error", "partial_errors", "duration_ms", "shared_cluster", "can_delete_evicted"}
+DETAIL_ONLY = {"services", "events", "namespaces", "node_info", "fleet_versions", "fleet_digests", "version_spread",
+               "recommendations", "recommendations_error", "partial_errors", "duration_ms", "shared_cluster",
+               "can_delete_evicted"}
 
 
 def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True, demo: bool = False,
@@ -189,8 +190,10 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
         fleet = fleet_versions(details)
         digests = fleet_digests(details, fleet)
         key_fleet = fleet_key_versions(details, settings.key_versions)
+        spread = fleet_spread(details)
         for vm in details:
             add_drift(vm, vm.services, fleet, digests)
+            add_version_spread(vm, spread, fleet, details)
             add_key_versions(vm, vm.services, settings.key_versions, key_fleet)
             vm.fleet_versions = {s.id: fleet[s.id] for s in vm.services if s.id in fleet}
             vm.fleet_digests = {s.id: digests[s.id] for s in vm.services if s.id in digests}

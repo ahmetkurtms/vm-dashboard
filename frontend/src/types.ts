@@ -166,6 +166,13 @@ export interface KeyVersion {
   usual: string | null; // the version most VMs run, when this VM differs
 }
 
+/** The VMs that run one version of a service (for a build difference: one image build of the usual version). */
+export interface VersionGroup {
+  version: string | null;
+  digest: string | null; // set for a build difference
+  vms: string[]; // VM names
+}
+
 export interface VersionDrift {
   service: string;
   version: string | null;
@@ -242,6 +249,8 @@ export interface VMDetail extends VMSummary {
   duration_ms: number | null;
   fleet_versions: Record<string, string>; // service id -> version most VMs run
   fleet_digests: Record<string, string>; // service id -> image digest most VMs on that version run
+  // for each service in version_drift (by its "namespace/name"): every version in the fleet and its VMs, most VMs first
+  version_spread: Record<string, VersionGroup[]>;
   shared_cluster: boolean;
   recommendations: Recommendation[];
   recommendations_error: string | null;

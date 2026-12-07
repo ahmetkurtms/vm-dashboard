@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from typing import Collection, Literal, Optional
 
@@ -31,6 +32,14 @@ class VersionDrift(BaseModel):
     kind: Literal["version", "build"] = "version"  # build: same version, but another image digest
     digest: Optional[str] = None
     usual_digest: Optional[str] = None
+
+
+class VersionGroup(BaseModel):
+    """The VMs that run one version of a service (for a build difference: one image build of the usual version)."""
+
+    version: Optional[str]
+    digest: Optional[str] = None  # set for a build difference
+    vms: list[str]  # VM names, sorted
 
 
 class KeyVersion(BaseModel):
@@ -85,6 +94,9 @@ class VMDetail(VMSummary):
     duration_ms: Optional[int] = None
     fleet_versions: dict[str, str] = Field(default_factory=dict)  # service id -> version most VMs run
     fleet_digests: dict[str, str] = Field(default_factory=dict)  # service id -> digest most VMs on that version run
+    # for each service in version_drift (by its "namespace/name"): every version in the fleet and the VMs on it,
+    # most VMs first
+    version_spread: dict[str, list[VersionGroup]] = Field(default_factory=dict)
     shared_cluster: bool = False  # True when other VMs are in the same cluster
     recommendations: list[Recommendation] = Field(default_factory=list)
     recommendations_error: Optional[str] = None
@@ -283,6 +295,44 @@ def add_key_versions(vm: VMSummary, services: list[ServiceInfo], wanted: dict[st
         out.append(KeyVersion(label=label, service=name, found=True, version=s.version,
                               usual=usual if usual and usual != s.version else None))
     vm.key_versions = out
+
+
+def _natural(name: str) -> list:
+    """Sort key so vm-2 comes before vm-10."""
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", name)]
+
+
+def fleet_spread(details: list[VMDetail]) -> dict[str, dict[Optional[str], list[str]]]:
+    """For each service id: version -> the names of the VMs that run it."""
+    out: dict[str, dict[Optional[str], list[str]]] = defaultdict(lambda: defaultdict(list))
+    for vm in details:
+        for s in vm.services:
+            out[s.id][s.version].append(vm.name)
+    return out
+
+
+def add_version_spread(vm: VMDetail, spread: dict[str, dict[Optional[str], list[str]]],
+                       fleet: dict[str, str], details: list[VMDetail]) -> None:
+    """Fills vm.version_spread for the services in vm.version_drift: which VMs run which version. For a build
+    difference (same version, another image build), the VMs on the usual version grouped by image digest."""
+    drifted = {d.service: d for d in vm.version_drift}
+    out: dict[str, list[VersionGroup]] = {}
+    for s in vm.services:
+        d = drifted.get(f"{s.namespace}/{s.name}")
+        if d is None or d.service in out:
+            continue
+        if d.kind == "build":
+            by_digest: dict[Optional[str], list[str]] = defaultdict(list)
+            for other in details:
+                o = next((x for x in other.services if x.id == s.id and x.version == fleet.get(s.id)), None)
+                if o is not None:
+                    by_digest[o.image_digest].append(other.name)
+            groups = [VersionGroup(version=s.version, digest=dg, vms=sorted(set(n), key=_natural))
+                      for dg, n in by_digest.items()]
+        else:
+            groups = [VersionGroup(version=v, vms=sorted(set(n), key=_natural)) for v, n in spread.get(s.id, {}).items()]
+        out[d.service] = sorted(groups, key=lambda g: (-len(g.vms), str(g.version), str(g.digest)))
+    vm.version_spread = out
 
 
 def add_drift(vm: VMSummary, services: list[ServiceInfo], fleet: dict[str, str],

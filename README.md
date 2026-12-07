@@ -7,10 +7,11 @@ ask it to.
 
 - **Main page:** VM health in one strip (click a status to filter), then every VM in a sortable table:
   status, CPU/memory, its **Software Version** and **Language Pack Version** (the same `key_versions` as the VM
-  page), services, pods and its issues (unhealthy/degraded services, **evicted** pods, node pressure). A VM is
-  flagged when it runs a service at a different version from most other VMs; when there is no majority (for
-  example 2 VMs on 2 versions) nothing is flagged, since no VM is the odd one out. The app follows the system
-  light/dark theme or one you pick.
+  page), services, pods and its issues (unhealthy/degraded services, **evicted** pods, node pressure). Services
+  on a different version from most other VMs are not listed as issues and don't put a VM under *Needs
+  attention*, since that is often intended: the VM page lists them (folded away), with which VMs run which
+  version. When there is no majority (for example 2 VMs on 2 versions) nothing is listed, since no VM is the
+  odd one out. The app follows the system light/dark theme or one you pick.
 - **Workloads without pods:** a workload that has no pods at all is not listed, not counted among the VM's
   services and does not affect the VM's status (OpenLens shows no pod for it either). That covers workloads
   scaled to 0 (`kubectl scale --replicas=0`), DaemonSets that fit no node, CronJobs with no runs left, and
