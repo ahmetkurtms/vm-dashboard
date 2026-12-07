@@ -229,7 +229,8 @@ Copy `config.example.yaml` to `config.yaml`. Every setting is optional.
 | `display_names` | – | Friendlier names, keyed by cluster id or context name. These override names set in the app |
 | `pending_grace_minutes` | 5 | A pod Pending for longer than this is flagged |
 | `usage_warning_percent` | 90 | A VM above this CPU or memory % is flagged |
-| `evicted_unhealthy_count` | 10 | A VM with this many evicted pods or more is Unhealthy |
+| `critical_namespaces` | `team-autocu` | Problems with pods in these namespaces make a VM Unhealthy; problems anywhere else only make it Warning. Empty: every namespace counts |
+| `evicted_unhealthy_count` | 10 | A VM with this many evicted pods or more in `critical_namespaces` is Unhealthy |
 | `allow_deleting_evicted_pods` | true | The VM page can delete finished pods: evicted, succeeded or failed (per service or the whole VM). `false` keeps the app read-only |
 | `navify_api_url` | `https://api.eu1-dev.anywhere.navify.com` | The Navify API used by **+ Add VM › From Navify** |
 | `navify_oidc_issuer_url`, `navify_oidc_client_id` | `…/auth`, `edge-k8s-api` | The login used to sign in to that API (through kubelogin) |
@@ -251,11 +252,20 @@ check. You still need to restart the app after changing `config.yaml`.
 | **Pod** | CrashLoopBackOff, ImagePullBackOff/ErrImagePull, CreateContainerConfigError, OOMKilled now, phase Failed or Unknown | Pending longer than 5 min, Running but not Ready, Terminating, a container crashed and restarted since the last check (noting OOMKilled; a container that exited cleanly with code 0 and was started again, as some sidecars do every hour, is not flagged) | `phase=Failed`, `reason=Evicted` |
 | **Service** | Worst pod is unhealthy, or 0 of N replicas ready | Fewer ready replicas than desired, a pod has a warning, or the Deployment's conditions say its rollout is stuck (`ProgressDeadlineExceeded`) or it cannot create pods (`ReplicaFailure`) | Evicted pods appear as an "N evicted" badge. They don't turn the service red when its replacement pods are healthy |
 | **VM (node)** | NotReady, or not reporting | Memory/Disk/PID pressure, NetworkUnavailable, CPU or memory ≥ 90% | – |
-| **Cluster** | Worst VM or service; **Unreachable** if the API or auth fails | | |
+| **Cluster** | Worst VM; **Unreachable** if the API or auth fails | | |
 
 A VM's (and cluster's) own status is only **Healthy**, **Unhealthy** or **Unreachable**. Warnings and evicted
 pods on it don't change that status: they show in its Issues column and put it under *Needs attention*.
 The exception: a VM with `evicted_unhealthy_count` (default 10) evicted pods or more is **Unhealthy**.
+
+Only unhealthy services in the project's own namespaces (`critical_namespaces`, default `team-autocu`)
+make a VM **Unhealthy**. When a VM's only unhealthy services are in other namespaces (kube-system,
+monitoring…), it is **Warning** instead. A node that is down and too many evicted pods make it
+**Unhealthy** whatever the namespace.
+
+The Issues column says which: an unhealthy `team-autocu` service shows as a red chip, an unhealthy
+service elsewhere as an amber "other svc unhealthy" chip. Choose the namespaces on the Settings page
+(**Namespaces that make a VM unhealthy**). With none chosen, every namespace counts.
 
 - **CronJobs and Jobs** are judged by their newest pod, so an old failed run doesn't stay red forever.
 - **Versions** come from the main container's image tag, as OpenLens shows it

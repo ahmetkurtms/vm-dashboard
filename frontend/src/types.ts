@@ -134,6 +134,8 @@ export interface Counts {
   pods_warning: number;
   pods_evicted: number;
   warning_events: number;
+  // the unhealthy services in the critical namespaces (config: critical_namespaces): only those make a VM Unhealthy
+  services_unhealthy_critical: number;
 }
 
 export interface ClusterSnapshot {
@@ -268,6 +270,7 @@ export interface Overview {
   interval_minutes: number;
   default_namespace: string; // the VM page's service list starts on this namespace when the VM has it
   evicted_unhealthy_count: number; // a VM with this many evicted pods or more is Unhealthy
+  critical_namespaces: string[]; // unhealthy services there make a VM Unhealthy; elsewhere only Warning (empty: everywhere)
   last_run_at: string | null;
   next_run_at: string | null;
   running: boolean;
@@ -350,6 +353,7 @@ export interface EditableSettings {
   allow_deleting_evicted_pods: boolean;
   max_parallel_clusters: number;
   exclude_namespaces: string[];
+  critical_namespaces: string[];
   display_names: Record<string, string>;
 }
 

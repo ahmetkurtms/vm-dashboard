@@ -160,6 +160,8 @@ class Counts(BaseModel):
     pods_warning: int = 0
     pods_evicted: int = 0
     warning_events: int = 0
+    # the unhealthy services in the critical namespaces (settings: critical_namespaces): only those make a VM Unhealthy
+    services_unhealthy_critical: int = 0
 
 
 class ClusterSnapshot(BaseModel):

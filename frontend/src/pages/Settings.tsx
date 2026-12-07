@@ -10,7 +10,7 @@ const THEMES: { value: Theme; label: string; hint: string; Icon: typeof Sun }[] 
   { value: "system", label: "Follow system", hint: "Matches your Windows / OS setting", Icon: Monitor },
 ];
 
-type NumberKey = Exclude<keyof EditableSettings, "exclude_namespaces" | "display_names" | "allow_deleting_evicted_pods">;
+type NumberKey = Exclude<keyof EditableSettings, "exclude_namespaces" | "critical_namespaces" | "display_names" | "allow_deleting_evicted_pods">;
 
 /** Every number setting is a choice between a few sensible values. */
 const CHOICES: { key: NumberKey; label: string; hint: string; options: number[]; format: (n: number) => string }[] = [
@@ -75,6 +75,7 @@ export function SettingsPage({ theme, setTheme, onSaved }: Props) {
     for (const c of CHOICES) if (draft[c.key] !== view.values[c.key]) (out as Record<string, number>)[c.key] = draft[c.key];
     if (draft.allow_deleting_evicted_pods !== view.values.allow_deleting_evicted_pods) out.allow_deleting_evicted_pods = draft.allow_deleting_evicted_pods;
     if (!sameList(draft.exclude_namespaces, view.values.exclude_namespaces)) out.exclude_namespaces = draft.exclude_namespaces;
+    if (!sameList(draft.critical_namespaces, view.values.critical_namespaces)) out.critical_namespaces = draft.critical_namespaces;
     const renamed = view.clusters.filter((c) => (names[c.id] ?? "").trim() !== c.display_name);
     if (renamed.length) out.display_names = Object.fromEntries(renamed.map((c) => [c.id, (names[c.id] ?? "").trim()]));
     return out;
@@ -97,12 +98,9 @@ export function SettingsPage({ theme, setTheme, onSaved }: Props) {
     }
   }
 
-  const toggleNs = (ns: string) =>
+  const toggleNs = (key: "exclude_namespaces" | "critical_namespaces", ns: string) =>
     draft &&
-    setDraft({
-      ...draft,
-      exclude_namespaces: draft.exclude_namespaces.includes(ns) ? draft.exclude_namespaces.filter((x) => x !== ns) : [...draft.exclude_namespaces, ns],
-    });
+    setDraft({ ...draft, [key]: draft[key].includes(ns) ? draft[key].filter((x) => x !== ns) : [...draft[key], ns] });
 
   return (
     <>
@@ -179,13 +177,34 @@ export function SettingsPage({ theme, setTheme, onSaved }: Props) {
           </section>
 
           <section className="panel">
+            <h2 className="panel-title">Namespaces that make a VM unhealthy</h2>
+            <p className="muted settings-hint">
+              An unhealthy service in a ticked namespace (your project's services) makes the VM Unhealthy. An unhealthy service in any other namespace
+              only makes it Warning. Everything else that makes a VM Unhealthy (a node that is down, too many evicted pods) does so in every namespace.
+              With none ticked, every namespace counts.
+            </p>
+            {view.namespaces.length ? (
+              <div className="ns-grid">
+                {view.namespaces.map((ns) => (
+                  <label key={ns} className={`ns-option ${draft.critical_namespaces.includes(ns) ? "on" : ""}`}>
+                    <input type="checkbox" checked={draft.critical_namespaces.includes(ns)} onChange={() => toggleNs("critical_namespaces", ns)} />
+                    {ns}
+                  </label>
+                ))}
+              </div>
+            ) : (
+              <p className="faint">No namespaces seen yet. They appear after the first successful check.</p>
+            )}
+          </section>
+
+          <section className="panel">
             <h2 className="panel-title">Hidden namespaces</h2>
             <p className="muted settings-hint">Ticked namespaces are not checked at all: their services and pods disappear from every VM from the next check on.</p>
             {view.namespaces.length ? (
               <div className="ns-grid">
                 {view.namespaces.map((ns) => (
                   <label key={ns} className={`ns-option ${draft.exclude_namespaces.includes(ns) ? "on" : ""}`}>
-                    <input type="checkbox" checked={draft.exclude_namespaces.includes(ns)} onChange={() => toggleNs(ns)} />
+                    <input type="checkbox" checked={draft.exclude_namespaces.includes(ns)} onChange={() => toggleNs("exclude_namespaces", ns)} />
                     {ns}
                   </label>
                 ))}

@@ -41,6 +41,12 @@ pending_grace_minutes: 5
 # A node is flagged when its CPU or memory usage is above this percentage.
 usage_warning_percent: 90
 
+# An unhealthy service in these namespaces (the project's own) makes a VM Unhealthy. An unhealthy service anywhere
+# else (kube-system, monitoring...) only makes it Warning. Everything else that makes a VM Unhealthy (a node that is
+# down, too many evicted pods) does so in every namespace. Empty: every namespace counts.
+critical_namespaces:
+  - team-autocu
+
 # A VM with this many evicted pods or more is Unhealthy (fewer only show as an issue).
 evicted_unhealthy_count: 10
 

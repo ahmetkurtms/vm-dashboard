@@ -26,6 +26,10 @@ class Settings(BaseModel):
     display_names: dict[str, str] = Field(default_factory=dict)
     pending_grace_minutes: float = 5
     usage_warning_percent: float = 90
+    # An unhealthy service in these namespaces (the project's own) makes a VM Unhealthy; an unhealthy service anywhere
+    # else only makes it Warning. Everything else that makes a VM Unhealthy (node down, too many evicted pods) does so
+    # in every namespace. Empty: every namespace counts.
+    critical_namespaces: list[str] = Field(default_factory=lambda: ["team-autocu"])
     # A VM with this many evicted pods or more is Unhealthy (fewer only show as an issue).
     evicted_unhealthy_count: int = Field(10, ge=1)
     # The VM page can delete finished pods: evicted, succeeded or failed (per service or the whole VM), as OpenLens

@@ -15,8 +15,9 @@ export const vmHref = (vm: { cluster_id: string; node: string | null }, pod?: st
 /** "all", "attention" or "vm:<status>" (a slice of the VM health chart). */
 type Filter = string;
 
-/** A VM is only ever one of these: warnings on it show as issues, not as its status. */
-const VM_STATUSES: Status[] = ["healthy", "unhealthy", "unreachable", "pending"];
+/** A VM is only ever one of these: warnings on it show as issues, not as its status. Warning: its only unhealthy
+ * services are outside the critical namespaces (team-autocu). */
+const VM_STATUSES: Status[] = ["healthy", "unhealthy", "warning", "unreachable", "pending"];
 const isFilter = (f: unknown): f is Filter =>
   f === "all" || f === "attention" || (typeof f === "string" && VM_STATUSES.some((s) => f === `vm:${s}`));
 
@@ -45,7 +46,7 @@ function AdviceChip({ vm }: { vm: VMSummary }) {
   );
 }
 
-function IssueChips({ vm, evictedLimit, max = 4 }: { vm: VMSummary; evictedLimit: number; max?: number }) {
+function IssueChips({ vm, evictedLimit, critical, max = 4 }: { vm: VMSummary; evictedLimit: number; critical: string[]; max?: number }) {
   if (!vm.reachable || !vm.node) {
     return (
       <span className="issues">
@@ -59,8 +60,22 @@ function IssueChips({ vm, evictedLimit, max = 4 }: { vm: VMSummary; evictedLimit
   const c = vm.counts;
   const chips: { key: string; status: Status | null; text: string; title: string }[] = [];
   for (const cond of vm.bad_conditions) chips.push({ key: cond, status: "unhealthy", text: cond, title: `Node condition ${cond}` });
-  if (c.services_unhealthy)
-    chips.push({ key: "su", status: "unhealthy", text: `${c.services_unhealthy} svc unhealthy`, title: `${c.services_unhealthy} service(s) with failing pods or no ready replicas` });
+  const where = critical.length ? critical.join(", ") : "";
+  if (c.services_unhealthy_critical)
+    chips.push({
+      key: "su",
+      status: "unhealthy",
+      text: `${c.services_unhealthy_critical} ${where ? `${where} ` : ""}svc unhealthy`,
+      title: `${c.services_unhealthy_critical} ${where ? `${where} ` : ""}service(s) with failing pods or no ready replicas: this makes the VM unhealthy`,
+    });
+  const otherUnhealthy = c.services_unhealthy - c.services_unhealthy_critical;
+  if (otherUnhealthy)
+    chips.push({
+      key: "so",
+      status: "warning",
+      text: `${otherUnhealthy} other svc unhealthy`,
+      title: `${otherUnhealthy} service(s) outside ${where} with failing pods or no ready replicas: only a warning for the VM`,
+    });
   if (c.services_warning)
     chips.push({ key: "sw", status: "warning", text: `${c.services_warning} svc degraded`, title: `${c.services_warning} service(s) with fewer ready replicas than wanted, or pods with warnings` });
   if (c.pods_evicted) {
@@ -173,9 +188,10 @@ interface ListProps {
   fleetVersion: string | null;
   versionLabels: string[];
   evictedLimit: number;
+  critical: string[]; // config: critical_namespaces
 }
 
-function VMTable({ vms, sort, dir, onSort, fleetVersion, versionLabels, evictedLimit }: ListProps & { sort: SortKey; dir: SortDir; onSort: (k: SortKey) => void }) {
+function VMTable({ vms, sort, dir, onSort, fleetVersion, versionLabels, evictedLimit, critical }: ListProps & { sort: SortKey; dir: SortDir; onSort: (k: SortKey) => void }) {
   const COLUMNS = columns(versionLabels);
   return (
     <div className="panel table-wrap" style={{ padding: 0 }}>
@@ -214,7 +230,7 @@ function VMTable({ vms, sort, dir, onSort, fleetVersion, versionLabels, evictedL
                 <td className="mid big-num">{known ? vm.counts.services : <span className="faint">—</span>}</td>
                 <td className="mid big-num">{known ? vm.counts.pods : <span className="faint">—</span>}</td>
                 <td>
-                  <IssueChips vm={vm} evictedLimit={evictedLimit} max={3} />
+                  <IssueChips vm={vm} evictedLimit={evictedLimit} critical={critical} max={3} />
                 </td>
                 <td className="small muted" style={{ whiteSpace: "nowrap" }} title={vm.checked_at ?? ""}>
                   {timeAgo(vm.checked_at)}
@@ -276,6 +292,7 @@ export function OverviewPage({ overview, onAddVM }: Props) {
   // the key versions the config names (e.g. Software Version, Language Pack Version); every VM has the same labels
   const versionLabels = useMemo(() => vms.find((v) => v.key_versions.length)?.key_versions.map((k) => k.label) ?? [], [vms]);
   const evictedLimit = overview?.evicted_unhealthy_count ?? 10;
+  const critical = overview?.critical_namespaces ?? [];
   const q = search.trim().toLowerCase();
   const shown = useMemo(
     () => sortVMs(vms.filter((v) => matchesFilter(v, filter) && matchesSearch(v, q)), sort, dir),
@@ -358,7 +375,7 @@ export function OverviewPage({ overview, onAddVM }: Props) {
             {q ? "No VM matches your search." : filter === "attention" ? "Nothing needs attention: every VM is healthy." : "No VMs in this category."}
           </div>
         ) : (
-          <VMTable vms={shown} sort={sort} dir={dir} onSort={onSort} fleetVersion={fleetVersion} versionLabels={versionLabels} evictedLimit={evictedLimit} />
+          <VMTable vms={shown} sort={sort} dir={dir} onSort={onSort} fleetVersion={fleetVersion} versionLabels={versionLabels} evictedLimit={evictedLimit} critical={critical} />
         )}
       </section>
     </>

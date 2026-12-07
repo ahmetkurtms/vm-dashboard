@@ -57,8 +57,9 @@ def test_demo_fleet_looks_like_the_real_one():
     operator = _svc(vms[NO_CPU], "navify-anywhere-operator")
     assert len(operator.pods) == 209 and operator.status == "healthy" and vms[NO_CPU].counts.pods > 400
     assert {p.status_text for p in operator.pods} == {"Running", "Completed"}
-    # a VM is only ever healthy, unhealthy or unreachable: warnings show as issues
-    assert {vm.status for vm in vms.values()} <= {"healthy", "unhealthy", "unreachable"}
+    # a VM is only ever healthy, unhealthy or unreachable (warnings show as issues), or warning when its only
+    # unhealthy services are outside team-autocu
+    assert {vm.status for vm in vms.values()} <= {"healthy", "warning", "unhealthy", "unreachable"}
     assert [n for n, vm in vms.items() if vm.status == "healthy"] == [
         HEALTHY, REPUSHED, PREVIOUS, MAINTENANCE, PLATFORM_ONLY]
 

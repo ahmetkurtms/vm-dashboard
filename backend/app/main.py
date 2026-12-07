@@ -72,6 +72,7 @@ class SettingsIn(BaseModel):
     allow_deleting_evicted_pods: Optional[bool] = None
     max_parallel_clusters: Optional[int] = Field(None, ge=1, le=64)
     exclude_namespaces: Optional[list[str]] = Field(None, max_length=500)
+    critical_namespaces: Optional[list[str]] = Field(None, max_length=500)
     display_names: Optional[dict[str, str]] = None  # cluster id -> name; "" resets to the default name
 
 
@@ -177,7 +178,8 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
         for ref in monitor.clusters:
             own = own_file(ref)
             renewal = renewals.get(own.name) if own else None
-            for vm in vms_of(latest(ref), detail=True, evicted_limit=settings.evicted_unhealthy_count):
+            for vm in vms_of(latest(ref), detail=True, evicted_limit=settings.evicted_unhealthy_count,
+                             critical=settings.critical_namespaces):
                 vm.kubeconfig_file = own.name if own else None
                 if renewal:
                     vm.kubeconfig_expires_at = renewal.expires_at
@@ -206,6 +208,7 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
             "interval_minutes": settings.interval_minutes,
             "default_namespace": settings.default_namespace,
             "evicted_unhealthy_count": settings.evicted_unhealthy_count,
+            "critical_namespaces": settings.critical_namespaces,
             "recommendations_error": catalog.get()[1],
             "last_run_at": monitor.last_run_at,
             "next_run_at": monitor.next_run_at,
@@ -294,7 +297,7 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
     # ---- settings page
 
     def settings_view() -> dict:
-        namespaces: set[str] = set(settings.exclude_namespaces)
+        namespaces: set[str] = set(settings.exclude_namespaces) | set(settings.critical_namespaces)
         clusters = []
         for ref in monitor.clusters:
             snap = store.latest(ref.id)
@@ -329,8 +332,9 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
         if not request.headers.get("content-type", "").startswith("application/json"):
             raise HTTPException(415, "Send the settings as JSON.")
         updates = body.model_dump(exclude_none=True)
-        if "exclude_namespaces" in updates:
-            updates["exclude_namespaces"] = sorted({n.strip() for n in updates["exclude_namespaces"] if n.strip()})
+        for key in ("exclude_namespaces", "critical_namespaces"):
+            if key in updates:
+                updates[key] = sorted({n.strip() for n in updates[key] if n.strip()})
         if "display_names" in updates:
             names = dict(settings.display_names)
             refs = {r.id: r for r in monitor.clusters}
@@ -388,7 +392,8 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
 
     def added_result(path: Path, snaps: list[ClusterSnapshot]) -> dict:
         """What adding a kubeconfig answers: its file, and the VMs in it with the result of their first check."""
-        vms = [vm for snap in snaps for vm in vms_of(snap, evicted_limit=settings.evicted_unhealthy_count)]
+        vms = [vm for snap in snaps for vm in vms_of(snap, evicted_limit=settings.evicted_unhealthy_count,
+                                                         critical=settings.critical_namespaces)]
         return {
             "file": path.name,
             "vms": [{"key": v.key, "cluster_id": v.cluster_id, "node": v.node, "name": v.name, "status": v.status,

@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Iterable, Optional
+from typing import Collection, Iterable, Optional
 
-from .models import Condition, ContainerInfo, NodeCondition, NodeInfo, PodInfo, ServiceInfo
+from .models import Condition, ContainerInfo, Counts, NodeCondition, NodeInfo, PodInfo, ServiceInfo
 from .versions import IMAGE_SEVERITY, SIDECARS, image_digest, image_status, most_common, pod_version
 
 SEVERITY = {"healthy": 0, "pending": 0, "evicted": 1, "warning": 1, "unhealthy": 2, "unreachable": 3}
@@ -33,14 +33,49 @@ def worst(statuses: Iterable[str], default: str = "healthy") -> str:
     return result
 
 
-def vm_status(status: str, evicted: int = 0, evicted_limit: Optional[int] = None) -> str:
-    """A VM (or cluster) is only Healthy, Unhealthy or Unreachable (or not checked yet). Warnings and
-    evicted pods on it are shown as issues, not as its status, unless it has `evicted_limit` evicted pods
-    or more: then it is Unhealthy."""
+def is_critical(namespace: str, critical: Collection[str]) -> bool:
+    """Pods in this namespace can make a VM Unhealthy (settings: critical_namespaces; empty: every namespace)."""
+    return not critical or namespace in critical
+
+
+def split_by_namespace(services: Iterable[ServiceInfo], critical: Collection[str]) -> tuple[list[str], bool]:
+    """(the statuses that decide a VM's status, whether a service outside the critical namespaces is unhealthy).
+    A failing service outside the critical namespaces (team-autocu) only makes its VM Warning, never Unhealthy."""
+    mine, other_unhealthy = [], False
+    for s in services:
+        if is_critical(s.namespace, critical):
+            mine.append(s.status)
+        elif s.status == "unhealthy":
+            other_unhealthy = True
+    return mine, other_unhealthy
+
+
+def vm_status(status: str, evicted: int = 0, evicted_limit: Optional[int] = None, other_unhealthy: bool = False) -> str:
+    """A VM (or cluster) is Healthy, Unhealthy or Unreachable (or not checked yet). Warnings and evicted pods on it
+    are shown as issues, not as its status, unless it has `evicted_limit` evicted pods or more: then it is Unhealthy.
+    `status` is the worst of its node and its services in the critical namespaces (split_by_namespace); when the only
+    unhealthy services are outside them (other_unhealthy), it is Warning instead."""
     if evicted_limit and evicted >= evicted_limit and SEVERITY.get(status, 0) < SEVERITY["unhealthy"]:
         return "unhealthy"
-    return "healthy" if status in ("warning", "evicted") else status
+    status = "healthy" if status in ("warning", "evicted") else status
+    return "warning" if status == "healthy" and other_unhealthy else status
 
+
+
+def critical_label(critical: Collection[str]) -> str:
+    """"team-autocu " (with its space) to put before "service(s)", or "" when every namespace counts."""
+    return f"{', '.join(sorted(critical))} " if critical else ""
+
+def unhealthy_parts(c: Counts, critical: Collection[str]) -> list[str]:
+    """The unhealthy services, in words: those in the critical namespaces (they make it Unhealthy), then the others
+    (they only make it Warning)."""
+    parts = []
+    if c.services_unhealthy_critical:
+        parts.append(f"{c.services_unhealthy_critical} {critical_label(critical)}service(s) unhealthy")
+    other = c.services_unhealthy - c.services_unhealthy_critical
+    if other:
+        parts.append(f"{other} service(s) unhealthy in other namespaces")
+    return parts
 
 # ---------------------------------------------------------------- quantities
 
