@@ -26,10 +26,15 @@ class Settings(BaseModel):
     display_names: dict[str, str] = Field(default_factory=dict)
     pending_grace_minutes: float = 5
     usage_warning_percent: float = 90
+    # An unhealthy service in these namespaces (the project's own) makes a VM Unhealthy; an unhealthy service anywhere
+    # else only makes it Warning. Everything else that makes a VM Unhealthy (node down, too many evicted pods) does so
+    # in every namespace. Empty: every namespace counts.
+    critical_namespaces: list[str] = Field(default_factory=lambda: ["team-autocu"])
     # A VM with this many evicted pods or more is Unhealthy (fewer only show as an issue).
     evicted_unhealthy_count: int = Field(10, ge=1)
-    # The VM page can delete evicted pods (per service or the whole VM), as OpenLens can. The only change the
-    # dashboard ever makes on a cluster; turn it off for a strictly read-only dashboard.
+    # The VM page can delete finished pods: evicted, succeeded or failed (per service or the whole VM), as OpenLens
+    # can. The only change the dashboard ever makes on a cluster; turn it off for a strictly read-only dashboard.
+    # (Named when only evicted pods could be deleted; the name stays so existing config.yaml files keep working.)
     allow_deleting_evicted_pods: bool = True
     # Folders added to PATH so kubeconfig exec auth plugins (kubectl + kubelogin, aws, gke-gcloud-auth-plugin...)
     # can be found when they are not already on PATH.
@@ -49,6 +54,11 @@ class Settings(BaseModel):
     navify_name_filters: list[str] = Field(default_factory=lambda: ["ch-vm-", "tr-ist-"])
     # Navify builds a kubeconfig on request, which takes a while.
     navify_timeout_seconds: float = Field(600, gt=0)
+    # How long a kubeconfig works when it does not say when it expires (Navify's do). The app renews every kubeconfig
+    # in its kubeconfigs/ folder from Navify (by the edge id in it) when it expires: at start-up and while it runs.
+    kubeconfig_lifetime_hours: float = Field(16, gt=0)
+    # Start renewing this long before a kubeconfig expires (0: once it has expired).
+    kubeconfig_renew_early_minutes: float = Field(0, ge=0)
     # The namespace the VM page's service list shows first (the project's). VMs without it show all namespaces.
     default_namespace: str = "team-autocu"
     # Versions shown at the top of each VM page: label -> name of the service whose version it is.

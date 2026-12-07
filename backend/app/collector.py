@@ -13,7 +13,7 @@ import time
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Callable, Optional
+from typing import Callable, Collection, Optional
 
 from kubernetes import client
 from kubernetes.client.exceptions import ApiException
@@ -21,7 +21,8 @@ from kubernetes.client.exceptions import ApiException
 from .clusters import AuthPluginError, ClusterRef
 from .config import Settings
 from .grouping import build_owner_index, group_services
-from .health import classify_node, classify_pod, cpu_millicores, parse_quantity, parse_time, utcnow, vm_status, worst
+from .health import (classify_node, classify_pod, cpu_millicores, is_critical, parse_quantity, parse_time,
+                     split_by_namespace, unhealthy_parts, utcnow, vm_status, worst)
 from .models import ClusterSnapshot, Counts, NodeInfo, ServiceInfo, KubeEvent
 
 log = logging.getLogger(__name__)
@@ -160,6 +161,7 @@ def fetch_raw(ref: ClusterRef, settings: Settings) -> RawState:
 def build_snapshot(snap: ClusterSnapshot, raw: RawState, settings: Settings, prev: Optional[ClusterSnapshot]) -> None:
     """Classifies raw state into `snap` (in place). `snap.checked_at` is the moment the rules are judged at."""
     excluded = set(settings.exclude_namespaces)
+    critical = set(settings.critical_namespaces)  # their problems make it Unhealthy; others only Warning
     keep = lambda o: (o.get("metadata") or {}).get("namespace") not in excluded  # noqa: E731
     now = parse_time(snap.checked_at) or utcnow()
 
@@ -201,7 +203,9 @@ def build_snapshot(snap: ClusterSnapshot, raw: RawState, settings: Settings, pre
 
     workloads = {kind: list(filter(keep, items)) for kind, items in raw.workloads.items()}
     owner_index = build_owner_index(list(filter(keep, raw.replicasets)), list(filter(keep, raw.jobs)))
-    services: list[ServiceInfo] = group_services(classified, owner_index, workloads)
+    # A workload with no pods at all (scaled to 0, or one that cannot create its pods) runs nothing on the VM:
+    # like OpenLens' pod list, it is not shown, not counted and does not decide the VM's status.
+    services: list[ServiceInfo] = [s for s in group_services(classified, owner_index, workloads) if s.pods]
     events = _events(list(filter(keep, raw.events)), now)
 
     snap.nodes, snap.services, snap.events = nodes, services, events
@@ -220,23 +224,25 @@ def build_snapshot(snap: ClusterSnapshot, raw: RawState, settings: Settings, pre
         pods_warning=sum(p.status == "warning" for p in all_pods),
         pods_evicted=sum(p.status == "evicted" for p in all_pods),
         warning_events=sum(e.type == "Warning" for e in events),
+        services_unhealthy_critical=sum(s.status == "unhealthy" and is_critical(s.namespace, critical) for s in services),
     )
     # the cluster is as bad as its worst VM, so count evicted pods per VM (node)
     most_evicted = max(Counter(p.node for p in all_pods if p.status == "evicted").values(), default=0)
-    snap.status = vm_status(worst([n.status for n in nodes] + [s.status for s in services]),
-                            most_evicted, settings.evicted_unhealthy_count)
+    mine, other_unhealthy = split_by_namespace(services, critical)
+    snap.status = vm_status(worst([n.status for n in nodes] + mine), most_evicted, settings.evicted_unhealthy_count,
+                            other_unhealthy)
     snap.reason = cluster_reason(snap.counts, most_evicted >= settings.evicted_unhealthy_count,
-                                 settings.evicted_unhealthy_count)
+                                 settings.evicted_unhealthy_count, critical)
 
 
-def cluster_reason(c: Counts, too_many_evicted: bool = False, evicted_limit: int = 0) -> str:
+def cluster_reason(c: Counts, too_many_evicted: bool = False, evicted_limit: int = 0,
+                   critical: Collection[str] = ()) -> str:
     parts = []
     if too_many_evicted:  # this alone makes it unhealthy, so say it first
         parts.append(f"{c.pods_evicted} evicted pods ({evicted_limit} or more on a VM make it unhealthy)")
     if c.nodes_unhealthy:
         parts.append(f"{c.nodes_unhealthy} VM(s) down")
-    if c.services_unhealthy:
-        parts.append(f"{c.services_unhealthy} service(s) unhealthy")
+    parts += unhealthy_parts(c, critical)
     if c.nodes_warning:
         parts.append(f"{c.nodes_warning} VM(s) with warnings")
     if c.services_warning:
@@ -244,7 +250,6 @@ def cluster_reason(c: Counts, too_many_evicted: bool = False, evicted_limit: int
     if c.pods_evicted and not too_many_evicted:
         parts.append(f"{c.pods_evicted} evicted pod(s)")
     return ", ".join(parts) or "All healthy"
-
 
 # Warning reasons that mean something broke rather than a hiccup (a single failed probe, a slow pull...).
 CRITICAL_EVENT_REASONS = {

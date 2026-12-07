@@ -41,11 +41,18 @@ pending_grace_minutes: 5
 # A node is flagged when its CPU or memory usage is above this percentage.
 usage_warning_percent: 90
 
+# An unhealthy service in these namespaces (the project's own) makes a VM Unhealthy. An unhealthy service anywhere
+# else (kube-system, monitoring...) only makes it Warning. Everything else that makes a VM Unhealthy (a node that is
+# down, too many evicted pods) does so in every namespace. Empty: every namespace counts.
+critical_namespaces:
+  - team-autocu
+
 # A VM with this many evicted pods or more is Unhealthy (fewer only show as an issue).
 evicted_unhealthy_count: 10
 
-# The VM page can delete evicted pods (for one service or the whole VM), as OpenLens can. It is the only change
-# the app makes on a cluster; false keeps it read-only. Needs `create` on `pods/eviction` (as OpenLens).
+# The VM page can delete finished pods: evicted, succeeded or failed (for one service or the whole VM), as OpenLens
+# can. It is the only change the app makes on a cluster; false keeps it read-only. Needs `create` on
+# `pods/eviction` (as OpenLens).
 allow_deleting_evicted_pods: true
 
 # The advice shown under "What to do" (in a pod's side panel). Edit that file to add your own fixes (no restart needed).
@@ -68,3 +75,10 @@ navify_name_filters:
   - ch-vm-
   - tr-ist-
 navify_timeout_seconds: 600
+
+# Kubeconfigs in kubeconfigs/ are renewed from Navify (with the edge id written in them) before they expire: at
+# start-up, and while the app runs (checked every 5 minutes). Navify's kubeconfigs say when they expire; one that
+# does not counts as expiring kubeconfig_lifetime_hours after it was saved. Renewing starts
+# kubeconfig_renew_early_minutes before that; a new kubeconfig replaces the file only if it differs and lasts longer.
+kubeconfig_lifetime_hours: 16
+kubeconfig_renew_early_minutes: 0

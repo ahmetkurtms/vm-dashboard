@@ -90,7 +90,8 @@ class ServiceInfo(BaseModel):
     pods_pulled: int = 0
     pods_pull_failed: int = 0
     # The workload exists but asks for no pods (scaled to 0, or a DaemonSet that fits no node):
-    # nothing of it runs, so it is not counted as a service of the VM and is listed last, greyed out.
+    # nothing of it runs, so it is not counted as a service of the VM and is not listed. (One with no pods at all
+    # is dropped when the snapshot is built; this marks one that only has evicted pods left.)
     not_running: bool = False
     # A Deployment's conditions (Available, Progressing, ReplicaFailure), and what is wrong with them:
     # a rollout stuck past its deadline (ProgressDeadlineExceeded) or pods that cannot be created (ReplicaFailure).
@@ -159,6 +160,8 @@ class Counts(BaseModel):
     pods_warning: int = 0
     pods_evicted: int = 0
     warning_events: int = 0
+    # the unhealthy services in the critical namespaces (settings: critical_namespaces): only those make a VM Unhealthy
+    services_unhealthy_critical: int = 0
 
 
 class ClusterSnapshot(BaseModel):

@@ -48,18 +48,18 @@ def test_demo_fleet_looks_like_the_real_one():
     assert round(ok.node_info.cpu_capacity_millicores) == 7950 and 20 < ok.memory_percent < 80
     assert {"team-autocu", "flux-system", "navify-anywhere-monitoring", "team-edgeplatformcore-iam-system"} <= {
         s.namespace for s in ok.services}
-    # what every VM has and is no problem: execution-engine scaled to 0, the control plane's static pods
-    # (one image each, some restarts at boot), leftover Completed pods
-    engine = _svc(ok, "execution-engine")
-    assert engine.not_running and engine.reason == "Scaled to 0" and engine.status == "healthy"
+    # what every VM has and is no problem: execution-engine scaled to 0 (no pods, so not listed), the control
+    # plane's static pods (one image each, some restarts at boot), leftover Completed pods
+    assert "execution-engine" not in {s.name for s in ok.services}
     static = next(s for s in ok.services if s.kind == "StaticPod")
     assert static.status == "healthy" and len(static.pods) == 3 and not static.mixed_builds
     assert sum(p.restarts for p in static.pods) > 0
     operator = _svc(vms[NO_CPU], "navify-anywhere-operator")
     assert len(operator.pods) == 209 and operator.status == "healthy" and vms[NO_CPU].counts.pods > 400
     assert {p.status_text for p in operator.pods} == {"Running", "Completed"}
-    # a VM is only ever healthy, unhealthy or unreachable: warnings show as issues
-    assert {vm.status for vm in vms.values()} <= {"healthy", "unhealthy", "unreachable"}
+    # a VM is only ever healthy, unhealthy or unreachable (warnings show as issues), or warning when its only
+    # unhealthy services are outside team-autocu
+    assert {vm.status for vm in vms.values()} <= {"healthy", "warning", "unhealthy", "unreachable"}
     assert [n for n, vm in vms.items() if vm.status == "healthy"] == [
         HEALTHY, REPUSHED, PREVIOUS, MAINTENANCE, PLATFORM_ONLY]
 
@@ -91,16 +91,15 @@ def test_demo_fleet_scenarios():
     sim = _svc(vms[ROLLOUT], "simulator")
     assert sim.status == "unhealthy" and sim.pods_pull_failed == 1 and sim.pods_pulled == 1
     assert sim.condition_note.startswith("Rollout stuck (ProgressDeadlineExceeded)")
-    nginx = _svc(vms[ROLLOUT], "test-nginx")
-    assert nginx.pods == [] and nginx.condition_note.startswith("Cannot create pods (FailedCreate)")
+    assert "test-nginx" not in {s.name for s in vms[ROLLOUT].services}  # cannot create its pod: no pods, not listed
 
     [rhapsody] = _svc(vms[NO_CPU], "rhapsody").pods
     assert rhapsody.reason == "Unschedulable" and "1 Insufficient cpu" in rhapsody.message
     assert _svc(vms[NO_CPU], "regenerate-management-token").status == "unhealthy"
 
     assert vms[MAINTENANCE].reason.startswith("Cordoned")
-    token = _svc(vms[MAINTENANCE], "regenerate-management-token")
-    assert token.suspended and token.schedule == "0 */6 * * *"
+    # regenerate-management-token is suspended and has no pods left: not listed
+    assert "regenerate-management-token" not in {s.name for s in vms[MAINTENANCE].services}
     archiver = _svc(vms[MAINTENANCE], "observability-archiver")
     assert len(archiver.pods) == 3 and archiver.last_schedule
 
@@ -114,7 +113,7 @@ def test_demo_fleet_scenarios():
     assert vms[HEALTHY].version_drift == [] and vms[HEALTHY].main_version == "1.2.0.3675723"
     assert {(d.service, d.version) for d in vms[PREVIOUS].version_drift} == {
         ("team-autocu/backend-for-frontend", "1.1.0.3460085"), ("team-autocu/configuration-management", "1.1.0.3460085"),
-        ("team-autocu/execution-engine", "1.1.0.3460085"), ("team-autocu/management-ui", "1.1.0.3460085"),
+        ("team-autocu/management-ui", "1.1.0.3460085"),
         ("team-autocu/static-content-server", "1.1.0.3460110")}
     [d] = vms[REPUSHED].version_drift
     assert (d.service, d.kind, d.version) == ("team-autocu/management-ui", "build", "1.2.0.3675723")

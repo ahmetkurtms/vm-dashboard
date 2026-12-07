@@ -8,19 +8,21 @@
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
-from typing import Literal, Optional
+from typing import Collection, Literal, Optional
 
 from pydantic import BaseModel, Field
 
 from .config import Settings
-from .health import classify_service, vm_status, worst
+from .health import classify_service, is_critical, split_by_namespace, unhealthy_parts, vm_status, worst
 from .models import ClusterSnapshot, Counts, NodeInfo, ServiceInfo, Status, KubeEvent
 from .recommendations import Recommendation
 from .versions import majority, most_common
 
 NO_NODE = "_"  # URL placeholder for a cluster whose nodes are unknown (unreachable / not checked yet)
 DEFAULT_EVICTED_LIMIT = Settings.model_fields["evicted_unhealthy_count"].default
+DEFAULT_CRITICAL: list[str] = Settings.model_fields["critical_namespaces"].default_factory()  # type: ignore[misc]
 
 
 class VersionDrift(BaseModel):
@@ -30,6 +32,14 @@ class VersionDrift(BaseModel):
     kind: Literal["version", "build"] = "version"  # build: same version, but another image digest
     digest: Optional[str] = None
     usual_digest: Optional[str] = None
+
+
+class VersionGroup(BaseModel):
+    """The VMs that run one version of a service (for a build difference: one image build of the usual version)."""
+
+    version: Optional[str]
+    digest: Optional[str] = None  # set for a build difference
+    vms: list[str]  # VM names, sorted
 
 
 class KeyVersion(BaseModel):
@@ -69,6 +79,10 @@ class VMSummary(BaseModel):
     advice_severity: Optional[str] = None
     advice_count: int = 0
     kubeconfig_file: Optional[str] = None  # its file in the app's kubeconfigs/ folder; set only when it can be removed
+    # That file's renewal from Navify (only for files in the app's folder)
+    kubeconfig_expires_at: Optional[str] = None  # when the kubeconfig stops working (it is renewed before)
+    kubeconfig_renewing: bool = False
+    kubeconfig_renew_error: Optional[str] = None  # the last renewal failed; it is tried again
 
 
 class VMDetail(VMSummary):
@@ -80,6 +94,9 @@ class VMDetail(VMSummary):
     duration_ms: Optional[int] = None
     fleet_versions: dict[str, str] = Field(default_factory=dict)  # service id -> version most VMs run
     fleet_digests: dict[str, str] = Field(default_factory=dict)  # service id -> digest most VMs on that version run
+    # for each service in version_drift (by its "namespace/name"): every version in the fleet and the VMs on it,
+    # most VMs first
+    version_spread: dict[str, list[VersionGroup]] = Field(default_factory=dict)
     shared_cluster: bool = False  # True when other VMs are in the same cluster
     recommendations: list[Recommendation] = Field(default_factory=list)
     recommendations_error: Optional[str] = None
@@ -119,7 +136,8 @@ def _events_on(snap: ClusterSnapshot, node: str, services: list[ServiceInfo]) ->
     ]
 
 
-def _counts(services: list[ServiceInfo], node: Optional[NodeInfo], events: list[KubeEvent]) -> Counts:
+def _counts(services: list[ServiceInfo], node: Optional[NodeInfo], events: list[KubeEvent],
+            critical: Collection[str]) -> Counts:
     pods = [p for s in services for p in s.pods]
     return Counts(
         nodes=1 if node else 0,
@@ -133,18 +151,18 @@ def _counts(services: list[ServiceInfo], node: Optional[NodeInfo], events: list[
         pods_warning=sum(p.status == "warning" for p in pods),
         pods_evicted=sum(p.status == "evicted" for p in pods),
         warning_events=len(events),
+        services_unhealthy_critical=sum(s.status == "unhealthy" and is_critical(s.namespace, critical) for s in services),
     )
 
 
-def _reason(node: Optional[NodeInfo], c: Counts, evicted_limit: int) -> str:
+def _reason(node: Optional[NodeInfo], c: Counts, evicted_limit: int, critical: Collection[str]) -> str:
     parts = []
     too_many_evicted = c.pods_evicted >= evicted_limit
     if too_many_evicted:  # this alone makes the VM unhealthy, so say it first
         parts.append(f"{c.pods_evicted} evicted pods ({evicted_limit} or more make a VM unhealthy)")
     if node and node.reason:  # includes notes on a healthy VM, e.g. "Cordoned"
         parts.append(node.reason)
-    if c.services_unhealthy:
-        parts.append(f"{c.services_unhealthy} service(s) unhealthy")
+    parts += unhealthy_parts(c, critical)
     if c.services_warning:
         parts.append(f"{c.services_warning} service(s) degraded")
     if c.pods_evicted and not too_many_evicted:
@@ -152,8 +170,10 @@ def _reason(node: Optional[NodeInfo], c: Counts, evicted_limit: int) -> str:
     return ", ".join(parts) or "All healthy"
 
 
+
 def build_vm(snap: ClusterSnapshot, node: Optional[NodeInfo], detail: bool = False,
-             evicted_limit: int = DEFAULT_EVICTED_LIMIT) -> VMSummary | VMDetail:
+             evicted_limit: int = DEFAULT_EVICTED_LIMIT,
+             critical: Collection[str] = tuple(DEFAULT_CRITICAL)) -> VMSummary | VMDetail:
     single = len(snap.nodes) <= 1
     if node is None:
         name, subtitle = snap.name, None
@@ -182,11 +202,12 @@ def build_vm(snap: ClusterSnapshot, node: Optional[NodeInfo], detail: bool = Fal
 
     services = _services_on(snap, node.name)
     events = _events_on(snap, node.name, services)
-    counts = _counts(services, node, events)
+    counts = _counts(services, node, events, critical)
+    mine, other_unhealthy = split_by_namespace(services, critical)
     vm = dict(
         common,
-        status=vm_status(worst([node.status] + [s.status for s in services]), counts.pods_evicted, evicted_limit),
-        reason=_reason(node, counts, evicted_limit),
+        status=vm_status(worst([node.status] + mine), counts.pods_evicted, evicted_limit, other_unhealthy),
+        reason=_reason(node, counts, evicted_limit, critical),
         internal_ip=node.internal_ip,
         cpu_percent=node.cpu_percent,
         memory_percent=node.memory_percent,
@@ -208,11 +229,11 @@ def build_vm(snap: ClusterSnapshot, node: Optional[NodeInfo], detail: bool = Fal
     )
 
 
-def vms_of(snap: ClusterSnapshot, detail: bool = False,
-           evicted_limit: int = DEFAULT_EVICTED_LIMIT) -> list[VMSummary | VMDetail]:
+def vms_of(snap: ClusterSnapshot, detail: bool = False, evicted_limit: int = DEFAULT_EVICTED_LIMIT,
+           critical: Collection[str] = tuple(DEFAULT_CRITICAL)) -> list[VMSummary | VMDetail]:
     if not snap.nodes:
-        return [build_vm(snap, None, detail, evicted_limit)]
-    return [build_vm(snap, n, detail, evicted_limit) for n in snap.nodes]
+        return [build_vm(snap, None, detail, evicted_limit, critical)]
+    return [build_vm(snap, n, detail, evicted_limit, critical) for n in snap.nodes]
 
 
 def fleet_versions(details: list[VMDetail]) -> dict[str, str]:
@@ -274,6 +295,44 @@ def add_key_versions(vm: VMSummary, services: list[ServiceInfo], wanted: dict[st
         out.append(KeyVersion(label=label, service=name, found=True, version=s.version,
                               usual=usual if usual and usual != s.version else None))
     vm.key_versions = out
+
+
+def _natural(name: str) -> list:
+    """Sort key so vm-2 comes before vm-10."""
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", name)]
+
+
+def fleet_spread(details: list[VMDetail]) -> dict[str, dict[Optional[str], list[str]]]:
+    """For each service id: version -> the names of the VMs that run it."""
+    out: dict[str, dict[Optional[str], list[str]]] = defaultdict(lambda: defaultdict(list))
+    for vm in details:
+        for s in vm.services:
+            out[s.id][s.version].append(vm.name)
+    return out
+
+
+def add_version_spread(vm: VMDetail, spread: dict[str, dict[Optional[str], list[str]]],
+                       fleet: dict[str, str], details: list[VMDetail]) -> None:
+    """Fills vm.version_spread for the services in vm.version_drift: which VMs run which version. For a build
+    difference (same version, another image build), the VMs on the usual version grouped by image digest."""
+    drifted = {d.service: d for d in vm.version_drift}
+    out: dict[str, list[VersionGroup]] = {}
+    for s in vm.services:
+        d = drifted.get(f"{s.namespace}/{s.name}")
+        if d is None or d.service in out:
+            continue
+        if d.kind == "build":
+            by_digest: dict[Optional[str], list[str]] = defaultdict(list)
+            for other in details:
+                o = next((x for x in other.services if x.id == s.id and x.version == fleet.get(s.id)), None)
+                if o is not None:
+                    by_digest[o.image_digest].append(other.name)
+            groups = [VersionGroup(version=s.version, digest=dg, vms=sorted(set(n), key=_natural))
+                      for dg, n in by_digest.items()]
+        else:
+            groups = [VersionGroup(version=v, vms=sorted(set(n), key=_natural)) for v, n in spread.get(s.id, {}).items()]
+        out[d.service] = sorted(groups, key=lambda g: (-len(g.vms), str(g.version), str(g.digest)))
+    vm.version_spread = out
 
 
 def add_drift(vm: VMSummary, services: list[ServiceInfo], fleet: dict[str, str],

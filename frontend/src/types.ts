@@ -135,6 +135,8 @@ export interface Counts {
   pods_warning: number;
   pods_evicted: number;
   warning_events: number;
+  // the unhealthy services in the critical namespaces (config: critical_namespaces): only those make a VM Unhealthy
+  services_unhealthy_critical: number;
 }
 
 export interface ClusterSnapshot {
@@ -163,6 +165,13 @@ export interface KeyVersion {
   found: boolean; // the service runs on this VM
   version: string | null;
   usual: string | null; // the version most VMs run, when this VM differs
+}
+
+/** The VMs that run one version of a service (for a build difference: one image build of the usual version). */
+export interface VersionGroup {
+  version: string | null;
+  digest: string | null; // set for a build difference
+  vms: string[]; // VM names
 }
 
 export interface VersionDrift {
@@ -202,6 +211,9 @@ export interface VMSummary {
   advice_severity: Severity | null;
   advice_count: number;
   kubeconfig_file: string | null; // its file in the app's kubeconfigs/ folder; null when the app cannot remove it
+  kubeconfig_expires_at: string | null; // when that kubeconfig stops working; the app renews it from Navify before
+  kubeconfig_renewing: boolean;
+  kubeconfig_renew_error: string | null; // the last renewal failed; it is tried again
 }
 
 export type Severity = "critical" | "warning" | "info";
@@ -238,6 +250,8 @@ export interface VMDetail extends VMSummary {
   duration_ms: number | null;
   fleet_versions: Record<string, string>; // service id -> version most VMs run
   fleet_digests: Record<string, string>; // service id -> image digest most VMs on that version run
+  // for each service in version_drift (by its "namespace/name"): every version in the fleet and its VMs, most VMs first
+  version_spread: Record<string, VersionGroup[]>;
   shared_cluster: boolean;
   recommendations: Recommendation[];
   recommendations_error: string | null;
@@ -251,7 +265,11 @@ export interface PodDeleteResult {
   detail: string | null;
 }
 
-export interface DeleteEvictedResult {
+/** How a pod finished: the kinds of pods the VM page can delete. */
+export type FinishedKind = "evicted" | "succeeded" | "failed";
+export const FINISHED_KINDS: FinishedKind[] = ["evicted", "succeeded", "failed"];
+
+export interface DeletePodsResult {
   results: PodDeleteResult[];
   deleted: number; // deleted or already gone
   demo: boolean; // nothing was really deleted: the demo only hides the pods
@@ -262,6 +280,7 @@ export interface Overview {
   interval_minutes: number;
   default_namespace: string; // the VM page's service list starts on this namespace when the VM has it
   evicted_unhealthy_count: number; // a VM with this many evicted pods or more is Unhealthy
+  critical_namespaces: string[]; // unhealthy services there make a VM Unhealthy; elsewhere only Warning (empty: everywhere)
   last_run_at: string | null;
   next_run_at: string | null;
   running: boolean;
@@ -321,6 +340,18 @@ export interface NavifyEdges {
   pasted_token: boolean; // signed in with a pasted token rather than kubelogin
 }
 
+/** An edge being added from Navify in the background (the backend keeps going when the dialog or page closes). */
+export interface NavifyJob {
+  id: string; // the edge id
+  name: string;
+  // downloading: Navify builds the kubeconfig (minutes); checking: saved and on the dashboard, its first check runs
+  state: "waiting" | "downloading" | "checking" | "done" | "failed";
+  error: string | null;
+  result: AddKubeconfigResult | null;
+}
+
+export const jobPending = (j: NavifyJob) => j.state !== "done" && j.state !== "failed";
+
 export interface EditableSettings {
   interval_minutes: number;
   history_days: number;
@@ -332,6 +363,7 @@ export interface EditableSettings {
   allow_deleting_evicted_pods: boolean;
   max_parallel_clusters: number;
   exclude_namespaces: string[];
+  critical_namespaces: string[];
   display_names: Record<string, string>;
 }
 

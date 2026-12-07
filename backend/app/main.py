@@ -16,15 +16,17 @@ from pydantic import BaseModel, Field
 from fastapi.staticfiles import StaticFiles
 
 from .config import DATA_DIR, FRONTEND_DIST, Settings, config_file_path, load_settings, save_config_values
-from .kubeconfigs import MAX_BYTES, KubeconfigCheck, forget_names, inspect_kubeconfig, load_names, save_kubeconfig
+from .kubeconfigs import (MAX_BYTES, KubeconfigCheck, forget_names, forget_source, inspect_kubeconfig, load_names,
+                          replace_kubeconfig, save_kubeconfig)
 from .models import ClusterSnapshot
-from .navify import Navify, NavifyError
-from .podactions import MAX_PODS, DeleteEvicted, delete_evicted
+from .navify import ID_RE, Jobs, Navify, NavifyError
+from .podactions import MAX_PODS, DeletePods, FinishedKind, delete_pods as delete_on_cluster, finished_kind
+from .renewal import Renewer
 from .scheduler import Monitor
 from .store import Store
 from .recommendations import Catalog, VMContext, count_all, recommend
-from .vms import (NO_NODE, VMDetail, add_drift, add_key_versions, fleet_digests, fleet_key_versions, fleet_versions,
-                  vms_of)
+from .vms import (NO_NODE, VMDetail, add_drift, add_key_versions, add_version_spread, fleet_digests,
+                  fleet_key_versions, fleet_spread, fleet_versions, vms_of)
 
 log = logging.getLogger(__name__)
 
@@ -45,8 +47,14 @@ class NavifyAddIn(BaseModel):
     name: str = Field(max_length=100)  # the edge's name, used as the VM's display name
 
 
-class DeleteEvictedIn(BaseModel):
+class NavifyJobsIn(BaseModel):
+    edges: list[NavifyAddIn] = Field(min_length=1, max_length=500)
+
+
+class DeletePodsIn(BaseModel):
     service: Optional[str] = Field(None, max_length=600)  # a service id (namespace/Kind/name); None: the whole VM
+    # which finished pods: evicted, succeeded (e.g. a Job's that ran to the end), failed (ended with an error)
+    kinds: list[FinishedKind] = Field(default_factory=lambda: ["evicted"], min_length=1, max_length=3)
 
 
 class SettingsIn(BaseModel):
@@ -64,6 +72,7 @@ class SettingsIn(BaseModel):
     allow_deleting_evicted_pods: Optional[bool] = None
     max_parallel_clusters: Optional[int] = Field(None, ge=1, le=64)
     exclude_namespaces: Optional[list[str]] = Field(None, max_length=500)
+    critical_namespaces: Optional[list[str]] = Field(None, max_length=500)
     display_names: Optional[dict[str, str]] = None  # cluster id -> name; "" resets to the default name
 
 
@@ -71,8 +80,9 @@ EDITABLE = list(SettingsIn.model_fields)
 
 
 # Fields of a VM detail that the overview does not need.
-DETAIL_ONLY = {"services", "events", "namespaces", "node_info", "fleet_versions", "fleet_digests", "recommendations",
-               "recommendations_error", "partial_errors", "duration_ms", "shared_cluster", "can_delete_evicted"}
+DETAIL_ONLY = {"services", "events", "namespaces", "node_info", "fleet_versions", "fleet_digests", "version_spread",
+               "recommendations", "recommendations_error", "partial_errors", "duration_ms", "shared_cluster",
+               "can_delete_evicted"}
 
 
 def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True, demo: bool = False,
@@ -94,18 +104,22 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
         store = Store(settings.db_path)
         fleet.seed_history(store, settings)
         monitor = Monitor(settings, store, fleet.refs, fleet.collect)
-        delete_pods: DeleteEvicted = fleet.delete_evicted  # pretends: hides the pods until a restart
+        delete_pods: DeletePods = fleet.delete_pods  # pretends: hides the pods until a restart
     else:
         store = Store(settings.db_path)
         monitor = Monitor(settings, store)
-        delete_pods = delete_evicted
+        delete_pods = delete_on_cluster
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         log.info("watching %d cluster(s)%s", len(monitor.clusters), " (demo data)" if demo else f" from {settings.kubeconfigs}")
         if start_scheduler:
             monitor.start()
+            if renewer:
+                renewer.start()  # renews kubeconfigs that are already too old right away, then keeps watching
         yield
+        if renewer:
+            renewer.stop()
         monitor.stop()
         store.close()
 
@@ -161,16 +175,25 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
 
     def all_vms() -> list[VMDetail]:
         details: list[VMDetail] = []
+        renewals = renewer.states() if renewer else {}
         for ref in monitor.clusters:
             own = own_file(ref)
-            for vm in vms_of(latest(ref), detail=True, evicted_limit=settings.evicted_unhealthy_count):
+            renewal = renewals.get(own.name) if own else None
+            for vm in vms_of(latest(ref), detail=True, evicted_limit=settings.evicted_unhealthy_count,
+                             critical=settings.critical_namespaces):
                 vm.kubeconfig_file = own.name if own else None
+                if renewal:
+                    vm.kubeconfig_expires_at = renewal.expires_at
+                    vm.kubeconfig_renewing = renewal.renewing
+                    vm.kubeconfig_renew_error = renewal.error
                 details.append(vm)  # type: ignore[arg-type]
         fleet = fleet_versions(details)
         digests = fleet_digests(details, fleet)
         key_fleet = fleet_key_versions(details, settings.key_versions)
+        spread = fleet_spread(details)
         for vm in details:
             add_drift(vm, vm.services, fleet, digests)
+            add_version_spread(vm, spread, fleet, details)
             add_key_versions(vm, vm.services, settings.key_versions, key_fleet)
             vm.fleet_versions = {s.id: fleet[s.id] for s in vm.services if s.id in fleet}
             vm.fleet_digests = {s.id: digests[s.id] for s in vm.services if s.id in digests}
@@ -188,6 +211,7 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
             "interval_minutes": settings.interval_minutes,
             "default_namespace": settings.default_namespace,
             "evicted_unhealthy_count": settings.evicted_unhealthy_count,
+            "critical_namespaces": settings.critical_namespaces,
             "recommendations_error": catalog.get()[1],
             "last_run_at": monitor.last_run_at,
             "next_run_at": monitor.next_run_at,
@@ -205,12 +229,14 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
         vm.can_delete_evicted = settings.allow_deleting_evicted_pods and local_only and vm.reachable
         return vm
 
-    @app.post("/api/vms/{cluster_id}/{node}/delete-evicted")
-    def delete_evicted_pods(cluster_id: str, node: str, body: DeleteEvictedIn, request: Request) -> dict:
-        """Deletes the evicted pods the VM page shows (one service's, or all of the VM's), then checks the VM again.
-        Each pod is deleted only if it is still evicted. With demo data nothing is deleted: the pods are hidden."""
+    @app.post("/api/vms/{cluster_id}/{node}/delete-pods")
+    @app.post("/api/vms/{cluster_id}/{node}/delete-evicted")  # its first name, when only evicted pods could be deleted
+    def delete_finished_pods(cluster_id: str, node: str, body: DeletePodsIn, request: Request) -> dict:
+        """Deletes the finished pods (body.kinds: evicted, succeeded, failed) the VM page shows, one service's or all
+        of the VM's, then checks the VM again. Each pod is deleted only if it has still finished that way; running
+        pods are never touched. With demo data nothing is deleted: the pods are hidden."""
         if not settings.allow_deleting_evicted_pods:
-            raise HTTPException(403, "Deleting evicted pods is turned off in the settings.")
+            raise HTTPException(403, "Deleting finished pods is turned off in the settings.")
         if not local_only:
             raise HTTPException(403, "Pods can only be deleted when the app listens on 127.0.0.1.")
         if not request.headers.get("content-type", "").startswith("application/json"):
@@ -226,21 +252,23 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
             services = [s for s in services if s.id == body.service]
             if not services:
                 raise HTTPException(404, "Unknown service")
-        # the evicted pods of the VM's last check: what the page showed when the user chose to delete them
-        pods = [(p.namespace, p.name) for s in services for p in s.pods if p.status == "evicted"]
+        # the finished pods of the VM's last check: what the page showed when the user chose to delete them
+        kinds = set(body.kinds)
+        pods = [(p.namespace, p.name) for s in services for p in s.pods
+                if finished_kind(p.phase, "Evicted" if p.status == "evicted" else p.reason) in kinds]
         if len(pods) > MAX_PODS:
             raise HTTPException(400, f"Too many pods at once ({len(pods)}); delete at most {MAX_PODS} per request.")
         if not pods:
             return {"results": [], "deleted": 0, "demo": demo}
         with delete_lock:
             try:
-                results = delete_pods(ref, settings, pods)
+                results = delete_pods(ref, settings, pods, kinds)
             except Exception as e:  # cannot reach the cluster at all: nothing was deleted
-                log.warning("deleting evicted pods on %s failed: %s", vm.key, e)
+                log.warning("deleting finished pods on %s failed: %s", vm.key, e)
                 raise HTTPException(502, f"Could not reach the VM, nothing was deleted: {getattr(e, 'error', None) or e}")
         done = [r for r in results if r.outcome in ("deleted", "gone")]
-        log.info("%s %d of %d evicted pod(s) on %s%s: %s", "hid (demo)" if demo else "deleted", len(done), len(pods),
-                 vm.key, f" ({body.service})" if body.service else "", ", ".join(f"{r.namespace}/{r.name}" for r in done))
+        log.info("%s %d of %d %s pod(s) on %s%s: %s", "hid (demo)" if demo else "deleted", len(done), len(pods),
+                 "/".join(sorted(kinds)), vm.key, f" ({body.service})" if body.service else "", ", ".join(f"{r.namespace}/{r.name}" for r in done))
         for r in results:
             if r.outcome not in ("deleted", "gone"):
                 log.info("  not deleted: %s/%s: %s (%s)", r.namespace, r.name, r.outcome, r.detail)
@@ -272,7 +300,7 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
     # ---- settings page
 
     def settings_view() -> dict:
-        namespaces: set[str] = set(settings.exclude_namespaces)
+        namespaces: set[str] = set(settings.exclude_namespaces) | set(settings.critical_namespaces)
         clusters = []
         for ref in monitor.clusters:
             snap = store.latest(ref.id)
@@ -307,8 +335,9 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
         if not request.headers.get("content-type", "").startswith("application/json"):
             raise HTTPException(415, "Send the settings as JSON.")
         updates = body.model_dump(exclude_none=True)
-        if "exclude_namespaces" in updates:
-            updates["exclude_namespaces"] = sorted({n.strip() for n in updates["exclude_namespaces"] if n.strip()})
+        for key in ("exclude_namespaces", "critical_namespaces"):
+            if key in updates:
+                updates[key] = sorted({n.strip() for n in updates[key] if n.strip()})
         if "display_names" in updates:
             names = dict(settings.display_names)
             refs = {r.id: r for r in monitor.clusters}
@@ -362,8 +391,12 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
         log.info("added kubeconfig %s (%d context(s))", path.name, len(check.contexts))
         monitor.rediscover()
         added = [c for c in monitor.clusters if Path(c.kubeconfig).resolve() == path.resolve()]
-        snaps = monitor.run_refs(added)
-        vms = [vm for snap in snaps for vm in vms_of(snap, evicted_limit=settings.evicted_unhealthy_count)]
+        return added_result(path, monitor.run_refs(added))
+
+    def added_result(path: Path, snaps: list[ClusterSnapshot]) -> dict:
+        """What adding a kubeconfig answers: its file, and the VMs in it with the result of their first check."""
+        vms = [vm for snap in snaps for vm in vms_of(snap, evicted_limit=settings.evicted_unhealthy_count,
+                                                         critical=settings.critical_namespaces)]
         return {
             "file": path.name,
             "vms": [{"key": v.key, "cluster_id": v.cluster_id, "node": v.node, "name": v.name, "status": v.status,
@@ -404,26 +437,66 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
         navify.set_token(body.token)
         return {"pasted_token": navify.using_pasted_token}
 
-    @app.post("/api/navify/add")
-    def navify_add(body: NavifyAddIn, request: Request) -> dict:
-        """Downloads one edge's kubeconfig from Navify (slow), saves it named after the edge and checks it."""
-        kube_dir = _kubeconfig_guard(request)
-        content = navify_call(lambda: navify.kubeconfig(body.id))
+    def add_edge(edge_id: str, name: str, saved=lambda: None) -> dict:
+        """Downloads one edge's kubeconfig from Navify (slow), saves it named after the edge and checks it.
+        saved() is called once the VM is on the dashboard, before its first check."""
+        kube_dir = Path(settings.kubeconfig_dir)
+        content = navify.kubeconfig(edge_id)
         with save_lock:
             check = inspect_kubeconfig(content, {c.context for c in monitor.clusters}, kube_dir)
             if not check.ok:
                 raise HTTPException(400, " ".join(check.errors))
-            path = save_kubeconfig(kube_dir, content, check, body.name)
-            log.info("added kubeconfig %s from Navify edge %s (%d context(s))", path.name, body.id, len(check.contexts))
+            path = save_kubeconfig(kube_dir, content, check, name, edge_id=edge_id)
+            log.info("added kubeconfig %s from Navify edge %s (%d context(s))", path.name, edge_id, len(check.contexts))
             monitor.rediscover()
             added = [c for c in monitor.clusters if Path(c.kubeconfig).resolve() == path.resolve()]
-        snaps = monitor.run_refs(added)
-        vms = [vm for snap in snaps for vm in vms_of(snap, evicted_limit=settings.evicted_unhealthy_count)]
-        return {
-            "file": path.name,
-            "vms": [{"key": v.key, "cluster_id": v.cluster_id, "node": v.node, "name": v.name, "status": v.status,
-                     "reason": v.reason, "error": v.error} for v in vms],
-        }
+        saved()
+        return added_result(path, monitor.run_refs(added))
+
+    navify_jobs = Jobs(add_edge)
+
+    def renew_file(path: Path, content: str, edge_id: str) -> None:
+        """Writes a kubeconfig renewed from Navify over the old one, then checks its VMs again."""
+        kube_dir = Path(settings.kubeconfig_dir)
+        with save_lock:
+            if not path.exists():
+                raise NavifyError(f"kubeconfigs/{path.name} was removed while it was being renewed.", 410)
+            check = inspect_kubeconfig(content)
+            if not check.ok:
+                raise NavifyError("Navify's new kubeconfig cannot be used: " + " ".join(check.errors))
+            replace_kubeconfig(kube_dir, path, content, check, edge_id)
+            monitor.rediscover()
+            renewed = [c for c in monitor.clusters if Path(c.kubeconfig).resolve() == path.resolve()]
+        monitor.run_refs(renewed)
+
+    # Kubeconfigs from Navify expire (kubeconfig_lifetime_hours): renew them at start-up and while the app runs.
+    renewer = None if demo else Renewer(settings, navify, renew_file)
+
+    @app.post("/api/navify/add")
+    def navify_add(body: NavifyAddIn, request: Request) -> dict:
+        """Adds one edge and answers when it is done (takes minutes). The UI uses /api/navify/jobs instead."""
+        _kubeconfig_guard(request)
+        return navify_call(lambda: add_edge(body.id, body.name))
+
+    @app.get("/api/navify/jobs")
+    def navify_jobs_list() -> list[dict]:
+        """The edges being added in the background, and the ones that finished (until cleared)."""
+        return [j.model_dump() for j in navify_jobs.all()]
+
+    @app.post("/api/navify/jobs")
+    def navify_jobs_start(body: NavifyJobsIn, request: Request) -> list[dict]:
+        """Starts adding the edges in the background and answers right away; poll GET /api/navify/jobs."""
+        _kubeconfig_guard(request)
+        bad = [e.id for e in body.edges if not ID_RE.match(e.id)]
+        if bad:
+            raise HTTPException(400, f"Not a Navify edge id: {bad[0]}")
+        return [j.model_dump() for j in navify_jobs.start([(e.id, e.name) for e in body.edges])]
+
+    @app.delete("/api/navify/jobs")
+    def navify_jobs_clear(request: Request) -> list[dict]:
+        """Forgets the finished jobs (done or failed); jobs still running carry on."""
+        _kubeconfig_guard(request)
+        return [j.model_dump() for j in navify_jobs.clear_finished()]
 
     # ---- removing VMs
 
@@ -441,6 +514,7 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
                                          "not remove it. Delete it there, or remove it from config.yaml.")
             gone = [c for c in monitor.clusters if own_file(c) == path]
             path.unlink(missing_ok=True)
+            forget_source(kube_dir, path.name)
             monitor.rediscover()
             still = {c.context for c in monitor.clusters if Path(c.kubeconfig).resolve().parent == kube_dir.resolve()}
             forget_names(kube_dir, {c.context for c in gone} - still)

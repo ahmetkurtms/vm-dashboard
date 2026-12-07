@@ -380,7 +380,9 @@ button.chip:hover { background: var(--surface-hover); }
 .list-main .small { font-size: 13px; margin-top: 2px; font-weight: 400; }
 .list-row time { flex: none; white-space: nowrap; font-size: 13px; font-weight: 400; }
 .list-row > .event-normal { color: var(--accent-ink); }
-.list-row time.event-age { color: var(--ink-3); font-variant-numeric: tabular-nums; min-width: 4.5em; text-align: right; }
+.list-row .event-when { display: flex; flex-direction: column; align-items: flex-end; flex-shrink: 0; min-width: 4.5em; margin-right: 14px; }
+.list-row time.event-age { color: var(--ink-3); font-variant-numeric: tabular-nums; text-align: right; }
+.list-row .event-clock { color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; opacity: 0.8; }
 /* the event's type in front of its reason; plain coloured text, like the other statuses */
 .event-type { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; margin-right: 2px; }
 .event-type.normal { color: var(--accent-ink); }
@@ -438,13 +440,23 @@ button.chip:hover { background: var(--surface-hover); }
 .strip-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; min-height: 30px; }
 .strip-total { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; margin-left: -4px; }
 .strip-meter { width: 270px; }
-.strip-drift {
-  flex-basis: 100%; display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px;
-  margin: 2px 4px 0; padding-top: 9px; border-top: 1px solid var(--hairline); font-size: 13px;
-}
-.strip-drift > svg { color: var(--warning); flex: none; align-self: center; }
-.strip-drift > strong { color: var(--warning-ink); font-weight: 600; white-space: nowrap; }
-.strip-drift .btn.link { font-size: 13px; white-space: nowrap; }
+/* services on a different version than most VMs: a fold-out list, each service folds out its VMs per version */
+.strip-drift { flex-basis: 100%; margin: 2px 4px 0; padding-top: 9px; border-top: 1px solid var(--hairline); font-size: 13px; }
+.strip-drift summary { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; cursor: pointer; list-style: none; border-radius: 6px; }
+.strip-drift summary::-webkit-details-marker { display: none; }
+.strip-drift summary:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.strip-drift > summary { padding: 2px 4px; color: var(--ink-2); }
+.strip-drift > summary > strong { font-weight: 600; color: var(--ink); }
+.strip-drift .drift-chevron { flex: none; color: var(--ink-3); transition: transform 0.15s; }
+.strip-drift details[open] > summary > .drift-chevron, .strip-drift[open] > summary > .drift-chevron { transform: rotate(90deg); }
+.drift-list { list-style: none; margin: 6px 0 0; padding: 0 0 0 18px; max-height: 420px; overflow: auto; display: flex; flex-direction: column; gap: 1px; }
+.drift-service > summary { padding: 4px 6px; }
+.drift-name { font-weight: 600; color: var(--ink); margin-right: 6px; }
+.drift-groups { list-style: none; margin: 2px 0 8px 26px; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+.drift-groups li { display: grid; grid-template-columns: minmax(9em, max-content) 4.5em 1fr; gap: 12px; align-items: baseline; }
+.drift-count { color: var(--ink-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.drift-vms { color: var(--ink-2); }
+.drift-groups li.here .drift-vms strong { color: var(--ink); }
 .strip-detail { font-size: 13px; color: var(--ink-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .strip-value { font-size: 14px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .strip-meter .mini-meter { flex: 1; }
@@ -730,6 +742,10 @@ button.chip:hover { background: var(--surface-hover); }
 .dismissable { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 6px; padding-bottom: 6px; }
 .svc-delete-row td { padding-top: 8px; padding-bottom: 10px; }
 .svc-delete-row .pod-cell { display: flex; align-items: center; gap: 10px; }
+.svc-delete-row .pod-cell { flex-wrap: wrap; }
+.delete-pods { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; }
+.delete-pods .toggle { font-size: 13px; gap: 6px; }
+.delete-pods .toggle input { width: 15px; height: 15px; }
 
 /* a service's Deployment conditions / CronJob schedule, above its pods (as OpenLens shows them) */
 .svc-facts { display: flex; flex-wrap: wrap; gap: 6px 22px; padding: 10px 16px; border-bottom: 1px solid var(--hairline); color: var(--ink-2); }

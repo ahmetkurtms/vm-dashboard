@@ -2,6 +2,7 @@ import { Lightbulb, Search, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, usePolling } from "../api";
 import type { Slice } from "../components/Donut";
+import { countFinished, DeletePods, finishedText, validKinds } from "../components/DeletePods";
 import { ChangesList, EventFilter, eventNamespace, NO_NAMESPACE, EventsList, EventTypeFilter, isEventType, matchesEventType, type EventType } from "../components/Lists";
 import { PodDrawer } from "../components/PodDrawer";
 import { adviceForPod, flatten, podForAdvice, vmAdvice, VMAdviceDrawer } from "../components/Recommendations";
@@ -9,8 +10,8 @@ import { ServiceList } from "../components/ServiceList";
 import { StatusBadge } from "../components/StatusBadge";
 import { VMStrip } from "../components/VMStrip";
 import { usePersistent } from "../hooks";
-import { podWord, SEVERITY, type StatusWord, timeAgo, ver, WORD_TONE } from "../format";
-import type { DeleteEvictedResult, PodDeleteResult, PodInfo, Recommendation, ServiceInfo, VMSummary } from "../types";
+import { finishedKind, podWord, SEVERITY, type StatusWord, timeAgo, ver, WORD_TONE } from "../format";
+import { FINISHED_KINDS, type DeletePodsResult, type FinishedKind, type PodDeleteResult, type PodInfo, type Recommendation, type ServiceInfo, type VMSummary } from "../types";
 
 interface Props {
   clusterId: string;
@@ -19,7 +20,7 @@ interface Props {
   defaultNamespace: string; // shown first when this VM has it (config: default_namespace)
   refreshKey: number;
   allVMs: VMSummary[]; // to name every VM that removing this one's kubeconfig also removes
-  onChanged: () => void; // something on the VM changed (evicted pods deleted): reload the overview
+  onChanged: () => void; // something on the VM changed (finished pods deleted): reload the overview
   onRemoved: () => void;
 }
 
@@ -27,14 +28,22 @@ type SortMode = "problems" | "name";
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+/** "kubeconfig expires in 3 h 20 min", or "kubeconfig expired 2 h ago". The app renews it from Navify before. */
+function kubeconfigExpiry(iso: string): string {
+  const m = Math.round((Date.parse(iso) - Date.now()) / 60000);
+  if (Number.isNaN(m)) return "";
+  if (m <= 0) return `kubeconfig expired ${timeAgo(iso)}`;
+  return `kubeconfig expires in ${m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`}`;
+}
+
 /** What a delete did, in one or two sentences: what was deleted, then what was not and why. */
-function deleteSummary(r: DeleteEvictedResult): { tone: "ok" | "note" | "error"; text: string } {
+function deleteSummary(r: DeletePodsResult): { tone: "ok" | "note" | "error"; text: string } {
   const notDone = r.results.filter((x) => x.outcome !== "deleted" && x.outcome !== "gone");
   const parts = [
     r.deleted > 0 &&
       (r.demo
-        ? `Deleted ${plural(r.deleted, "evicted pod")} (demo data: nothing was really deleted, they are hidden until the app restarts).`
-        : `Deleted ${plural(r.deleted, "evicted pod")}.`),
+        ? `Deleted ${plural(r.deleted, "pod")} (demo data: nothing was really deleted, they are hidden until the app restarts).`
+        : `Deleted ${plural(r.deleted, "pod")}.`),
   ];
   const byReason = new Map<string, PodDeleteResult[]>();
   for (const x of notDone) {
@@ -45,7 +54,7 @@ function deleteSummary(r: DeleteEvictedResult): { tone: "ok" | "note" | "error";
     const names = pods.length <= 3 ? `: ${pods.map((p) => p.name).join(", ")}` : "";
     parts.push(`${plural(pods.length, "pod")} not deleted, ${why}${names}.`);
   }
-  if (!r.results.length) parts.push("There were no evicted pods left to delete.");
+  if (!r.results.length) parts.push("There were no such pods left to delete.");
   return { tone: !notDone.length ? "ok" : r.deleted ? "note" : "error", text: parts.filter(Boolean).join(" ") };
 }
 
@@ -66,6 +75,9 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey,
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null); // "" = the whole VM, else a service id
+  // the kinds of finished pods ticked for deleting (the same for the VM and each service), remembered in the browser
+  const [storedKinds, setDeleteKinds] = usePersistent<FinishedKind[]>("deleteKinds", FINISHED_KINDS);
+  const deleteKinds = validKinds(storedKinds);
   const [deleteNote, setDeleteNote] = useState<{ tone: "ok" | "note" | "error"; text: string } | null>(null);
   useEffect(() => setDeleteNote(null), [clusterId, node]);
 
@@ -171,6 +183,7 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey,
     vm.server_version && `Kubernetes ${vm.server_version}`,
     vm.latency_ms != null && `API ${vm.latency_ms} ms`,
     vm.checked_at && `checked ${timeAgo(vm.checked_at)}`,
+    vm.kubeconfig_renewing ? "renewing kubeconfig…" : vm.kubeconfig_expires_at && kubeconfigExpiry(vm.kubeconfig_expires_at),
   ].filter(Boolean) as string[];
 
   async function remove() {
@@ -191,26 +204,29 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey,
     }
   }
 
-  // evicted pods, all of the VM's or one service's (as the backend picks them: every service, also hidden ones)
-  const evictedOf = (list: ServiceInfo[]) => list.flatMap((s) => s.pods.filter((p) => p.status === "evicted"));
-  const evictedOnVM = evictedOf(vm.services);
+  // finished pods (evicted, succeeded, failed), all of the VM's or one service's (as the backend picks them: every
+  // service, also hidden ones)
+  const finishedOf = (list: ServiceInfo[]) => list.flatMap((s) => s.pods.filter((p) => finishedKind(p) !== null));
+  const finishedOnVM = finishedOf(vm.services);
 
-  /** Deletes the evicted pods of one service, or of the whole VM (service null), after a short "are you sure". */
-  async function deleteEvicted(service: ServiceInfo | null) {
-    const n = evictedOf(service ? [service] : vm!.services).length;
-    if (!n) return;
+  /** Deletes the ticked kinds of finished pods of one service, or of the whole VM (service null), after a short
+   * "are you sure". */
+  async function deletePods(service: ServiceInfo | null) {
+    const counts = countFinished(finishedOf(service ? [service] : vm!.services));
+    const kinds = deleteKinds.filter((k) => counts[k] > 0);
+    if (!kinds.length) return;
     const where = service ? `of ${service.name}` : `on ${vm!.name}`;
-    if (!window.confirm(`Are you sure you want to delete ${plural(n, "evicted pod")} ${where}?`)) return;
+    if (!window.confirm(`Are you sure you want to delete ${finishedText(counts, kinds)} ${where}?`)) return;
     setDeleting(service ? service.id : "");
     setDeleteNote(null);
     try {
-      const r = await api.deleteEvicted(clusterId, node, service ? service.id : null);
+      const r = await api.deletePods(clusterId, node, service ? service.id : null, kinds);
       setDeleteNote(deleteSummary(r));
       await detail.reload();
       changes.reload();
       onChanged();
     } catch (e) {
-      setDeleteNote({ tone: "error", text: `Could not delete the evicted pods: ${e instanceof Error ? e.message : String(e)}` });
+      setDeleteNote({ tone: "error", text: `Could not delete the pods: ${e instanceof Error ? e.message : String(e)}` });
     } finally {
       setDeleting(null);
     }
@@ -268,6 +284,9 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey,
       </section>
 
       {removeError && <div className="error-box">Could not remove the VM: {removeError}</div>}
+      {vm.kubeconfig_renew_error && !vm.kubeconfig_renewing && (
+        <div className="note-box small">Could not renew the kubeconfig from Navify (tried again in a while): {vm.kubeconfig_renew_error}</div>
+      )}
 
       {vm.error && (
         <div className="error-box">
@@ -299,16 +318,19 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey,
                   With {podSlices.find((s) => s.key === podStatus)?.label.toLowerCase()} pods <X size={13} aria-hidden />
                 </button>
               )}
-              {vm.can_delete_evicted && evictedOnVM.length > 0 && (
-                <button
-                  type="button"
-                  className="btn small-btn danger"
-                  onClick={() => deleteEvicted(null)}
-                  disabled={deleting !== null}
-                  title="Delete every evicted pod on this VM, in all namespaces. Running pods are not touched."
-                >
-                  <Trash2 size={15} aria-hidden /> {deleting === "" ? "Deleting…" : `Delete evicted pods (${evictedOnVM.length})`}
-                </button>
+              {vm.can_delete_evicted && finishedOnVM.length > 0 && (
+                <span className="toolbar" title="Finished pods have stopped for good; deleting them removes what is left of them.">
+                  <span className="small muted">Finished pods on this VM:</span>
+                  <DeletePods
+                    pods={finishedOnVM}
+                    kinds={deleteKinds}
+                    onKinds={setDeleteKinds}
+                    onDelete={() => deletePods(null)}
+                    busy={deleting === ""}
+                    disabled={deleting !== null}
+                    scope="on this VM, in all namespaces"
+                  />
+                </span>
               )}
             </div>
             <div className="toolbar">
@@ -338,8 +360,7 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey,
           )}
           {services.length > 0 && (
             <ServiceList
-              onDeleteEvicted={vm.can_delete_evicted ? deleteEvicted : undefined}
-              deleting={deleting}
+              deletePods={vm.can_delete_evicted ? { kinds: deleteKinds, onKinds: setDeleteKinds, onDelete: deletePods, deleting } : undefined}
               services={services}
               fleetVersions={vm.fleet_versions}
               fleetDigests={vm.fleet_digests}

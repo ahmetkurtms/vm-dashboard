@@ -1,7 +1,8 @@
-import { ChevronRight, Trash2 } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { Fragment, type MouseEvent, useState } from "react";
-import { age, clockTime, containerTone, IMAGE_LABEL, newestPod, podText, podTone, serviceWord, shortDigest, ver, WORD_TONE } from "../format";
-import type { PodInfo, Recommendation, ServiceInfo, Status } from "../types";
+import { age, clockTime, containerTone, finishedKind, IMAGE_LABEL, newestPod, podText, podTone, serviceWord, shortDigest, ver, WORD_TONE } from "../format";
+import type { FinishedKind, PodInfo, Recommendation, ServiceInfo, Status } from "../types";
+import { DeletePods } from "./DeletePods";
 import { AdviceLink } from "./Recommendations";
 import { StatusIcon } from "./StatusBadge";
 
@@ -14,8 +15,13 @@ interface Props {
   onPodClick: (pod: PodInfo) => void;
   onlyProblems: boolean;
   checkedAt: string | null; // the VM's last check: pod ages are measured then
-  onDeleteEvicted?: (s: ServiceInfo) => void; // set when the VM's evicted pods may be deleted
-  deleting?: string | null; // the service whose evicted pods are being deleted ("" = the whole VM)
+  // set when the VM's finished pods (evicted, succeeded, failed) may be deleted
+  deletePods?: {
+    kinds: FinishedKind[]; // the kinds ticked (shared with the VM's own control)
+    onKinds: (kinds: FinishedKind[]) => void;
+    onDelete: (s: ServiceInfo) => void;
+    deleting: string | null; // the service whose pods are being deleted ("" = the whole VM)
+  };
 }
 
 const MAX_SQUARES = 30;
@@ -87,7 +93,7 @@ function Containers({ pods, onPodClick }: { pods: PodInfo[]; onPodClick: (pod: P
  * the status in Kubernetes words (Running, Pending, CrashLoopBackOff...). Click a row to see its pods; click a
  * pod or a container square for its details.
  */
-export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, onAdvice, onPodClick, onlyProblems, checkedAt, onDeleteEvicted, deleting = null }: Props) {
+export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, onAdvice, onPodClick, onlyProblems, checkedAt, deletePods }: Props) {
   const [open, setOpen] = useState<Set<string>>(new Set());
   const toggle = (id: string) =>
     setOpen((prev) => {
@@ -299,24 +305,20 @@ export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, 
                               </td>
                             </tr>
                           )}
-                          {onDeleteEvicted && s.evicted_count > 0 && (
+                          {deletePods && s.pods.some((p) => finishedKind(p) !== null) && (
                             <tr className="svc-delete-row">
                               <td colSpan={7}>
                                 <span className="pod-cell">
-                                  <button
-                                    type="button"
-                                    className="btn small-btn danger"
-                                    disabled={deleting !== null}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      onDeleteEvicted(s);
-                                    }}
-                                    title={`Delete the evicted pods of ${s.name}. Its running pods are not touched.`}
-                                  >
-                                    <Trash2 size={15} aria-hidden />{" "}
-                                    {deleting === s.id ? "Deleting…" : `Delete ${s.evicted_count} evicted pod${s.evicted_count === 1 ? "" : "s"}`}
-                                  </button>
-                                  <span className="small faint">They have already stopped; this removes what is left of them.</span>
+                                  <DeletePods
+                                    pods={s.pods}
+                                    kinds={deletePods.kinds}
+                                    onKinds={deletePods.onKinds}
+                                    onDelete={() => deletePods.onDelete(s)}
+                                    busy={deletePods.deleting === s.id}
+                                    disabled={deletePods.deleting !== null}
+                                    scope={`of ${s.name}`}
+                                  />
+                                  <span className="small faint">Finished pods have already stopped; this removes what is left of them.</span>
                                 </span>
                               </td>
                             </tr>

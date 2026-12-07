@@ -129,5 +129,5 @@ def test_demo_fleet_skips_pods_that_are_not_evicted(tmp_path):
     raw = fleet._raw(ref.id, fleet.t0)
     running = raw.pods[0]["metadata"]
     [r] = fleet.delete_evicted(ref, Settings(), [(running["namespace"], running["name"])])
-    assert (r.outcome, r.detail) == ("skipped", "no longer evicted")
+    assert (r.outcome, r.detail) == ("skipped", "it is no longer finished")
     assert len(fleet._raw(ref.id, fleet.t0).pods) == len(raw.pods)

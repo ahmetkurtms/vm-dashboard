@@ -1,4 +1,4 @@
-import type { ContainerInfo, ImageStatus, PodInfo, ServiceInfo, Status, VersionDrift } from "./types";
+import type { ContainerInfo, FinishedKind, ImageStatus, PodInfo, ServiceInfo, Status } from "./types";
 
 export const STATUS_LABEL: Record<Status, string> = {
   healthy: "Healthy",
@@ -19,6 +19,14 @@ export const SEVERITY: Record<Status, number> = {
 };
 
 export const isProblem = (s: Status) => SEVERITY[s] > 0;
+
+/** evicted | succeeded | failed for a pod that has stopped for good (as the backend decides); null while it runs. */
+export function finishedKind(p: PodInfo): FinishedKind | null {
+  if (p.status === "evicted") return "evicted";
+  if (p.phase === "Failed") return "failed";
+  if (p.phase === "Succeeded") return "succeeded";
+  return null;
+}
 
 export function timeAgo(iso: string | null | undefined, now = Date.now()): string {
   if (!iso) return "never";
@@ -117,11 +125,6 @@ export const IMAGE_TONE: Record<ImageStatus, Status> = {
   unknown: "pending",
 };
 
-export function driftText(d: VersionDrift): string {
-  return d.kind === "build"
-    ? `${d.service}: same version ${ver(d.version)}, different image build ${shortDigest(d.digest)} (most VMs: ${shortDigest(d.usual_digest)})`
-    : `${d.service}: ${ver(d.version)} (most VMs: ${ver(d.usual)})`;
-}
 
 /** Natural sort so sim-vm-2 comes before sim-vm-10. */
 export const byName = (a: { name: string }, b: { name: string }) =>

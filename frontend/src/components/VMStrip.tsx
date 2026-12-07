@@ -1,11 +1,11 @@
-import { Ban, Check, TriangleAlert, X } from "lucide-react";
-import { useState } from "react";
-import { age, bytes, cores, driftText, ver } from "../format";
+import { Ban, Check, X } from "lucide-react";
+import { age, bytes, cores, ver } from "../format";
 import type { StatusWord } from "../format";
 import type { VMDetail } from "../types";
 import { Donut, type Slice } from "./Donut";
 import { MiniMeter } from "./Meter";
 import { StatusBadge, StatusIcon } from "./StatusBadge";
+import { VersionDifferences } from "./VersionDifferences";
 
 interface Props {
   vm: VMDetail;
@@ -13,8 +13,6 @@ interface Props {
   podStatus: StatusWord | null;
   onPodStatus: (w: StatusWord | null) => void;
 }
-
-const DRIFT_SHOWN = 3; // differing services listed before "+N more"
 
 /** "MemoryPressure" + ok -> "Memory OK"; not ok -> "Memory pressure". Avoids a ✓ next to the word "Pressure". */
 function conditionLabel(type: string, ok: boolean): string {
@@ -44,7 +42,6 @@ function usedOf(used: string, total: string): string {
  */
 export function VMStrip({ vm, podSlices, podStatus, onPodStatus }: Props) {
   const node = vm.node_info!;
-  const [allDrift, setAllDrift] = useState(false);
   const total = podSlices.reduce((n, s) => n + s.value, 0);
   const counts = podSlices.filter((s) => s.value > 0 || s.key === podStatus);
   const nodeFacts = [
@@ -131,21 +128,8 @@ export function VMStrip({ vm, podSlices, podStatus, onPodStatus }: Props) {
         </div>
       </div>
 
-      {/* only when needed: services whose version or image build differs from most VMs */}
-      {vm.version_drift.length > 0 && (
-        <div className="strip-drift" role="note">
-          <TriangleAlert size={15} aria-hidden />
-          <strong>Different from most VMs:</strong>
-          <span className="wrap">
-            {(allDrift ? vm.version_drift : vm.version_drift.slice(0, DRIFT_SHOWN)).map(driftText).join(" · ")}
-          </span>
-          {vm.version_drift.length > DRIFT_SHOWN && (
-            <button type="button" className="btn link" onClick={() => setAllDrift(!allDrift)}>
-              {allDrift ? "show less" : `+${vm.version_drift.length - DRIFT_SHOWN} more`}
-            </button>
-          )}
-        </div>
-      )}
+      {/* only when needed: services whose version or image build differs from most VMs, folded away */}
+      <VersionDifferences vm={vm} />
     </section>
   );
 }

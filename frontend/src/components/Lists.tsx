@@ -84,10 +84,13 @@ export function EventsList({ events, empty, checkedAt }: { events: KubeEvent[]; 
               </div>
               <div className="muted small clamp">{e.message}</div>
             </div>
-            {/* the same age as a pod's: how long before the check it last happened */}
-            <time className="event-age" dateTime={e.last_seen ?? undefined} title={when}>
-              {age(e.last_seen, checkedAt)}
-            </time>
+            {/* the same age as a pod's (how long before the check it last happened), and the time it happened */}
+            <span className="event-when" title={when}>
+              <time className="event-age" dateTime={e.last_seen ?? undefined}>
+                {age(e.last_seen, checkedAt)}
+              </time>
+              {e.last_seen && <span className="event-clock">{clockTime(e.last_seen)}</span>}
+            </span>
           </li>
         );
       })}

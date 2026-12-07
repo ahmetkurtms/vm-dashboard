@@ -1,12 +1,13 @@
-import { ArrowLeft, ChevronRight, Clock, FlaskConical, Plus, RefreshCw, Server, Settings } from "lucide-react";
+import { ArrowLeft, ChevronRight, CircleAlert, Clock, FlaskConical, Loader2, Plus, RefreshCw, Server, Settings } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { api, usePolling } from "./api";
+import { api, useNavifyJobs, usePolling } from "./api";
 import { AddVMDialog } from "./components/AddVMDialog";
 import { timeAgo, timeUntil } from "./format";
 import { useTheme } from "./hooks";
 import { OverviewPage } from "./pages/Overview";
 import { SettingsPage } from "./pages/Settings";
 import { VMView } from "./pages/VMView";
+import { jobPending } from "./types";
 
 function useHashRoute(): string {
   const [hash, setHash] = useState(window.location.hash);
@@ -62,6 +63,10 @@ export default function App() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  // Navify downloads run in the backend: the overview picks up each VM as its job moves on
+  const navify = useNavifyJobs(!!overview.data && !overview.data.demo, () => overview.reload());
+  const navifyPending = navify.jobs.filter(jobPending).length;
+  const navifyFailed = navify.jobs.filter((j) => j.state === "failed").length;
 
   // #/vm/<cluster>/<node>, optionally ?pod=<namespace/name> to open that pod's side panel
   const match = hash.match(/^#\/vm\/([^/?]+)\/([^/?]+)(?:\?pod=(.+))?$/);
@@ -119,6 +124,16 @@ export default function App() {
           </span>
         )}
         <div className="topbar-actions">
+          {(navifyPending > 0 || navifyFailed > 0) && (
+            <button
+              className={`btn ${navifyPending ? "" : "text-unhealthy"}`}
+              onClick={() => setAdding(true)}
+              title="VMs being added from Navify in the background: show their progress"
+            >
+              {navifyPending ? <Loader2 size={15} className="spin" aria-hidden /> : <CircleAlert size={15} aria-hidden />}
+              {navifyPending ? `Adding ${navifyPending} VM${navifyPending > 1 ? "s" : ""}…` : `${navifyFailed} not added`}
+            </button>
+          )}
           <a className={`btn ${onSettings ? "active" : ""}`} href="#/settings" title="Settings" aria-current={onSettings ? "page" : undefined}>
             <Settings size={16} aria-hidden /> Settings
           </a>
@@ -186,6 +201,8 @@ export default function App() {
       {adding && (
         <AddVMDialog
           onClose={() => setAdding(false)}
+          navifyJobs={navify.jobs}
+          onNavifyJobs={navify.show}
           onAdded={() => {
             overview.reload();
             setRefreshKey((k) => k + 1);

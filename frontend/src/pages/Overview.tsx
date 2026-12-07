@@ -5,7 +5,7 @@ import { Donut, type Slice } from "../components/Donut";
 import { MiniMeter } from "../components/Meter";
 import { StatusBadge } from "../components/StatusBadge";
 import { usePersistent } from "../hooks";
-import { driftText, mostCommon, STATUS_LABEL, timeAgo, ver } from "../format";
+import { mostCommon, STATUS_LABEL, timeAgo, ver } from "../format";
 import type { KeyVersion, Overview as OverviewData, Status, VMSummary } from "../types";
 import { defaultDir, needsAttention, SORT_LABEL, sortVMs, type SortDir, type SortKey } from "../vmSort";
 
@@ -16,8 +16,9 @@ export const vmHref = (vm: { cluster_id: string; node: string | null }, pod?: st
 /** "all", "attention" or "vm:<status>" (a slice of the VM health chart). */
 type Filter = string;
 
-/** A VM is only ever one of these: warnings on it show as issues, not as its status. */
-const VM_STATUSES: Status[] = ["healthy", "unhealthy", "unreachable", "pending"];
+/** A VM is only ever one of these: warnings on it show as issues, not as its status. Warning: its only unhealthy
+ * services are outside the critical namespaces (team-autocu). */
+const VM_STATUSES: Status[] = ["healthy", "unhealthy", "warning", "unreachable", "pending"];
 const isFilter = (f: unknown): f is Filter =>
   f === "all" || f === "attention" || (typeof f === "string" && VM_STATUSES.some((s) => f === `vm:${s}`));
 
@@ -53,7 +54,7 @@ const conditionName = (c: string) =>
     .replace(/([A-Z])([A-Z][a-z])/g, "$1 $2")
     .replace(/ ([A-Z])([a-z])/g, (_, x: string, y: string) => ` ${x.toLowerCase()}${y}`);
 
-function IssueChips({ vm, evictedLimit, max = 4 }: { vm: VMSummary; evictedLimit: number; max?: number }) {
+function IssueChips({ vm, evictedLimit, critical, max = 4 }: { vm: VMSummary; evictedLimit: number; critical: string[]; max?: number }) {
   if (!vm.reachable || !vm.node) {
     return (
       <span className="issues">
@@ -66,8 +67,23 @@ function IssueChips({ vm, evictedLimit, max = 4 }: { vm: VMSummary; evictedLimit
   const c = vm.counts;
   const chips: { key: string; status: Status | null; text: string; title: string }[] = [];
   for (const cond of vm.bad_conditions) chips.push({ key: cond, status: "unhealthy", text: conditionName(cond), title: `Node condition ${cond}` });
-  if (c.services_unhealthy)
-    chips.push({ key: "su", status: "unhealthy", text: "Unhealthy services", title: `${c.services_unhealthy} service(s) with failing pods or no ready replicas` });
+  // unhealthy services in the critical namespaces (team-autocu) make the cluster unhealthy; elsewhere only a warning
+  const where = critical.length ? critical.join(", ") : "";
+  if (c.services_unhealthy_critical)
+    chips.push({
+      key: "su",
+      status: "unhealthy",
+      text: "Unhealthy services",
+      title: `${c.services_unhealthy_critical} ${where ? `${where} ` : ""}service(s) with failing pods or no ready replicas: this makes the cluster unhealthy`,
+    });
+  const otherUnhealthy = c.services_unhealthy - c.services_unhealthy_critical;
+  if (otherUnhealthy)
+    chips.push({
+      key: "so",
+      status: "warning",
+      text: "Other unhealthy services",
+      title: `${otherUnhealthy} service(s) outside ${where} with failing pods or no ready replicas: only a warning for the cluster`,
+    });
   if (c.services_warning)
     chips.push({ key: "sw", status: "warning", text: "Degraded services", title: `${c.services_warning} service(s) with fewer ready replicas than wanted, or pods with warnings` });
   if (c.pods_evicted) {
@@ -79,13 +95,7 @@ function IssueChips({ vm, evictedLimit, max = 4 }: { vm: VMSummary; evictedLimit
       title: `${c.pods_evicted} evicted pod(s)${tooMany ? `: ${evictedLimit} or more make a cluster unhealthy` : ""}`,
     });
   }
-  if (vm.version_drift.length)
-    chips.push({
-      key: "vd",
-      status: null,
-      text: "Version drift",
-      title: vm.version_drift.map(driftText).join("\n"),
-    });
+  // versions that differ from most clusters are not listed here: often intended, and the cluster's page shows them
   if (!chips.length) {
     // healthy, but maybe a note such as "Cordoned" or "High CPU (92%)"
     if (vm.reason && vm.reason !== "All healthy")
@@ -180,6 +190,7 @@ interface ListProps {
   fleetVersion: string | null;
   versionLabels: string[];
   evictedLimit: number;
+  critical: string[]; // config: critical_namespaces
   selectable: boolean; // some cluster can be removed from the app (its kubeconfig is in the app's folder)
   selected: Set<string>;
   onSelect: (keys: string[], on: boolean) => void;
@@ -187,7 +198,7 @@ interface ListProps {
 
 const NOT_REMOVABLE = "Comes from a kubeconfig the app did not add (listed in config.yaml): remove it there";
 
-function VMTable({ vms, sort, dir, onSort, fleetVersion, versionLabels, evictedLimit, selectable, selected, onSelect }: ListProps & { sort: SortKey; dir: SortDir; onSort: (k: SortKey) => void }) {
+function VMTable({ vms, sort, dir, onSort, fleetVersion, versionLabels, evictedLimit, critical, selectable, selected, onSelect }: ListProps & { sort: SortKey; dir: SortDir; onSort: (k: SortKey) => void }) {
   const COLUMNS = columns(versionLabels, selectable);
   const removable = vms.filter((v) => v.kubeconfig_file).map((v) => v.key);
   const picked = removable.filter((k) => selected.has(k)).length;
@@ -224,7 +235,6 @@ function VMTable({ vms, sort, dir, onSort, fleetVersion, versionLabels, evictedL
         <tbody>
           {vms.map((vm, i) => {
             const known = vm.reachable && vm.node;
-            const sub = [vm.subtitle, vm.internal_ip].filter(Boolean).join(" · ");
             return (
               <tr key={vm.key} onClick={() => (window.location.hash = vmHref(vm))} className={selected.has(vm.key) ? "picked" : undefined}>
                 <td className="row-num">{i + 1}</td>
@@ -241,11 +251,10 @@ function VMTable({ vms, sort, dir, onSort, fleetVersion, versionLabels, evictedL
                   </td>
                 )}
                 <td>
-                  {/* one line per VM: name, then its node / IP; long names wrap instead of being cut off */}
+                  {/* the name only (its node and IP are on its page); long names wrap instead of being cut off */}
                   <a href={vmHref(vm)} className="vm-name" onClick={(e) => e.stopPropagation()}>
                     {vm.name}
                   </a>
-                  {sub && <span className="vm-ip">{sub}</span>}
                 </td>
                 <td className="mid">
                   <StatusBadge status={vm.status} title={vm.reason ?? undefined} />
@@ -256,7 +265,7 @@ function VMTable({ vms, sort, dir, onSort, fleetVersion, versionLabels, evictedL
                 <td className="mid big-num">{known ? vm.counts.services : <span className="faint">—</span>}</td>
                 <td className="mid big-num">{known ? vm.counts.pods : <span className="faint">—</span>}</td>
                 <td>
-                  <IssueChips vm={vm} evictedLimit={evictedLimit} max={2} />
+                  <IssueChips vm={vm} evictedLimit={evictedLimit} critical={critical} max={2} />
                 </td>
                 <td className="mid">
                   <SuggestionCell vm={vm} />
@@ -325,6 +334,7 @@ export function OverviewPage({ overview, onAddVM, onRemoved }: Props) {
   // the key versions the config names (e.g. Software Version, Language Pack Version); every VM has the same labels
   const versionLabels = useMemo(() => vms.find((v) => v.key_versions.length)?.key_versions.map((k) => k.label) ?? [], [vms]);
   const evictedLimit = overview?.evicted_unhealthy_count ?? 10;
+  const critical = overview?.critical_namespaces ?? [];
   const q = search.trim().toLowerCase();
   const shown = useMemo(
     () => sortVMs(vms.filter((v) => matchesFilter(v, filter) && matchesSearch(v, q)), sort, dir),
@@ -466,6 +476,7 @@ export function OverviewPage({ overview, onAddVM, onRemoved }: Props) {
             fleetVersion={fleetVersion}
             versionLabels={versionLabels}
             evictedLimit={evictedLimit}
+            critical={critical}
             selectable={selectable}
             selected={selected}
             onSelect={onSelect}

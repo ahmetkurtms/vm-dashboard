@@ -186,7 +186,7 @@ def test_demo_api_has_recommendations(tmp_path):
     assert "recommendations" not in by[DISK_NOW]  # details only on the VM page
     assert by[DISK_NOW]["advice"] == f"{disk.node} is low on disk (DiskPressure)"
     assert by[HEALTHY]["advice"] is None and by[HEALTHY]["advice_count"] == 0
-    assert by[PREVIOUS]["advice"] == "5 service(s) on a different version than most VMs"
+    assert by[PREVIOUS]["advice"] == "4 service(s) on a different version than most VMs"
     assert by[FORBIDDEN]["advice"] == f"{FORBIDDEN} rejects the login"
 
     root = c.get(f"/api/vms/{disk.id}/{disk.node}").json()["recommendations"][0]

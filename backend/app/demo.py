@@ -9,7 +9,7 @@ and team-edgeplatformcore-* namespaces) and the team's application in team-autoc
 330 pods on 8 cores, 23 GiB of memory and a 98 GiB disk (Talos v1.10.7, Kubernetes v1.33.3). As on the real VMs:
   - thanos-sidecar restarts every hour: a CronJob restarts it and it exits cleanly, so that is not a warning
   - kube-controller-manager and kube-scheduler restarted a few times when the VM booted
-  - execution-engine is scaled to 0 (listed greyed out, not counted as a service)
+  - execution-engine is scaled to 0 (no pods, so not listed)
   - Completed pods of navify-anywhere-operator (and a few others) are left over from earlier restarts
   - a steady "Unable to retrieve some image pull secrets" warning for kernel-edge-agent
 
@@ -25,13 +25,14 @@ Problems start at set times before the app started, so the history strip and cha
   eu-vm-autocu-4106  team-autocu reinstalled 50 min ago: a database secret is missing, services not ready, one crashing
   eu-vm-autocu-4107  still on the previous release (older layout: automation-system-management is a Deployment)
   eu-vm-autocu-4108  simulator 1.2.0.3675723 cannot be pulled (ImagePullBackOff; the rollout is stuck after 10 min);
-                     an admission policy blocks test-nginx; ultracu-prometheus-server was OOMKilled 10 min ago
+                     an admission policy blocks test-nginx (no pods, so not listed); ultracu-prometheus-server was OOMKilled 10 min ago
   eu-vm-autocu-4109  rhapsody cannot be scheduled (not enough CPU); the last regenerate-management-token run failed
   eu-vm-autocu-4110  cordoned for maintenance; regenerate-management-token suspended
   lab-autocu01       bigger VM (45 GiB, 479 GiB disk) with only the platform installed
   lab-autocu02       unreachable for 35 min: the API server answers 403 Forbidden
 
-Deleting evicted pods works here too, but only pretends: the pods are hidden until the app restarts.
+Deleting finished pods (evicted, succeeded, failed) works here too, but only pretends: the pods are hidden until
+the app restarts.
 """
 
 from __future__ import annotations
@@ -43,14 +44,14 @@ import threading
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Collection, Optional
 
 from .clusters import ClusterRef
 from .collector import RawState, Unreachable, build_snapshot, new_snapshot
 from .config import Settings
 from .health import utcnow
 from .models import ClusterSnapshot
-from .podactions import PodDeleteResult, why_not
+from .podactions import FinishedKind, PodDeleteResult, why_not
 from .store import Store
 
 PROJECT = "autocu"
@@ -968,14 +969,15 @@ class DemoFleet:
             raw.pods = [p for p in raw.pods if (p["metadata"]["namespace"], p["metadata"]["name"]) not in gone]
         return raw
 
-    def delete_evicted(self, ref: ClusterRef, settings: Settings, pods: list[tuple[str, str]]) -> list[PodDeleteResult]:
-        """The demo's stand-in for podactions.delete_evicted: same checks, but it only hides the pods."""
+    def delete_pods(self, ref: ClusterRef, settings: Settings, pods: list[tuple[str, str]],
+                    kinds: Collection[FinishedKind] = ("evicted",)) -> list[PodDeleteResult]:
+        """The demo's stand-in for podactions.delete_pods: same checks, but it only hides the pods."""
         raw = self._raw(ref.id, utcnow())  # raises Unreachable for a VM that is down, like a real cluster
         live = {(p["metadata"]["namespace"], p["metadata"]["name"]): p for p in raw.pods}
         excluded = set(settings.exclude_namespaces)
         out = []
         for ns, name in pods:
-            reason = why_not(live.get((ns, name)), ns, excluded)
+            reason = why_not(live.get((ns, name)), ns, excluded, kinds)
             if reason is None:
                 with self._lock:
                     self._deleted.setdefault(ref.id, set()).add((ns, name))
@@ -995,6 +997,8 @@ class DemoFleet:
             snap.reason, snap.error = e.reason, e.error
             snap.duration_ms = rng.randint(250, 600)
         return snap
+
+    delete_evicted = delete_pods  # its first name, when only evicted pods could be deleted
 
     def seed_history(self, store: Store, settings: Settings, hours: float = 24) -> None:
         """Fills the store with checks every interval over the past `hours`, as if the app had been running.

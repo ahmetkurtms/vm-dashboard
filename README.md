@@ -2,18 +2,21 @@
 
 A small web app that shows the health of the VMs and Kubernetes clusters we run, without opening a
 Kubernetes desktop client. It reads ordinary kubeconfig files and runs a read-only check every
-15 minutes. The one thing it can change on a cluster is deleting evicted pods, when you ask it to.
+15 minutes. The one thing it can change on a cluster is deleting finished pods (evicted, succeeded or failed), when you
+ask it to.
 
 - **Main page:** cluster health in one strip (click a status to filter), then every cluster in a sortable table:
   status, CPU/memory, its **Software Version** and **Language Pack Version** (the same `key_versions` as the VM
-  page), services, pods, its issues in short (*Disk pressure*, *Unhealthy services*, *Evicted pods*, *Version
-  drift*; the details are on its page) and, in a column of their own, its **suggestions** (💡 and how many). A VM is
-  flagged when it runs a service at a different version from most other VMs; when there is no majority (for
-  example 2 VMs on 2 versions) nothing is flagged, since no VM is the odd one out. The app follows the system
-  light/dark theme or one you pick.
-- **Scaled to 0:** a workload that still exists but asks for no pods (`kubectl scale --replicas=0`, or a
-  DaemonSet that fits no node) runs nothing, so it is not listed and not counted among the VM's services
-  (OpenLens shows no pod for it either).
+  page), services, pods, its issues in short (*Disk pressure*, *Unhealthy services*, *Other unhealthy
+  services*, *Evicted pods*; the details are on its page) and, in a column of their own, its **suggestions**
+  (💡 and how many). Services on a different version from most other VMs are not listed as issues and don't
+  put a VM under *Needs attention*, since that is often intended: the VM page lists them (folded away), with
+  which VMs run which version. When there is no majority (for example 2 VMs on 2 versions) nothing is listed,
+  since no VM is the odd one out. The app follows the system light/dark theme or one you pick.
+- **Workloads without pods:** a workload that has no pods at all is not listed, not counted among the VM's
+  services and does not affect the VM's status (OpenLens shows no pod for it either). That covers workloads
+  scaled to 0 (`kubectl scale --replicas=0`), DaemonSets that fit no node, CronJobs with no runs left, and
+  workloads that cannot create their pods (e.g. refused by an admission policy).
 - **VM page:**
   - **Software Version** and **Language Pack Version** at the top: the versions of `automation-system-management`
     and `static-content-server` on that VM (set by `key_versions`), in amber when most VMs run another one.
@@ -56,12 +59,16 @@ Kubernetes desktop client. It reads ordinary kubeconfig files and runs a read-on
   names every cluster that goes, including others from the same kubeconfig file. Clusters from a kubeconfig
   listed in `config.yaml` cannot be ticked: remove them there.
   Kubeconfigs from `~/.kube/config` or listed in `config.yaml` are never deleted by the app.
-- **Delete evicted pods:** as in OpenLens, a VM page can delete evicted pods in bulk: **Delete evicted pods**
-  above the services deletes every evicted pod on the VM (all namespaces), and a service's expanded pod list has
-  **Delete N evicted pods** for just that service. A short "Are you sure?" comes first. Pods are removed
-  the way OpenLens removes them, with an Eviction request; for a pod that has already stopped, Kubernetes simply
-  deletes it. Each pod is read again just before and removed only if it is still evicted (the request carries
-  its uid), so running pods are never touched. The VM is checked again right after, and the page says what was
+- **Delete finished pods:** as in OpenLens, a VM page can delete pods that have stopped for good, in bulk.
+  There are three kinds: **Evicted** (the node evicted them), **Succeeded** (they ran to the end, such as a
+  Job's pods, shown as Completed) and **Failed** (they ended with an error). Tick the kinds to delete; each
+  checkbox shows how many such pods there are. **Delete N pods** above the services deletes them on the whole VM
+  (all namespaces). A service's expanded pod list has the same checkboxes and button for just that service. The
+  ticked kinds are shared by the VM and its services, and remembered in the browser (all three at first).
+  A short "Are you sure?" comes first. Pods are removed the way OpenLens removes them, with an Eviction request;
+  for a pod that has already stopped, Kubernetes simply deletes it. Each pod is read again just before and
+  removed only if it has still finished as one of the ticked kinds (the request carries its uid), so running
+  pods are never touched. The VM is checked again right after, and the page says what was
   deleted and what was not (for example when your kubeconfig's user may not evict pods). With `--demo` nothing is really deleted: the pods
   are hidden until the app restarts. Turn it off with `allow_deleting_evicted_pods: false`.
 - **History:** every check is kept in SQLite (`data/dashboard.db`) for 7 days; each VM page's recent changes
@@ -146,8 +153,10 @@ delete its file from that folder.
    marked *already added*.
 2. Tick the VMs to add (or **Select all**), then click **Add**. For each one the app downloads its
    kubeconfig (`GET /edges/{id}/kubeconfig?m2m=false&wait=true`), saves it in `kubeconfigs/` under the VM's
-   name, and checks it. Navify builds each kubeconfig on request, so this can take a few minutes. Keep
-   the dialog open until it says Done. Up to 3 VMs are fetched at the same time.
+   name, and checks it. Navify builds each kubeconfig on request, so this can take a few minutes. It runs
+   in the background: you can close the dialog (or reload the page) and keep working. Each VM shows up on the
+   dashboard as soon as it is saved, and **Adding N VMs…** in the top bar reopens the progress. Up to 3 VMs
+   are fetched at the same time; a failed one can be retried from there.
 
 Signing in uses kubelogin, the same login as the VMs' kubeconfigs: the app runs
 `kubectl oidc-login get-token` with Navify's issuer and client id (`navify_oidc_issuer_url`,
@@ -157,6 +166,31 @@ login is reused, so kubectl and kubelogin must be installed (see [Requirements](
 If Navify refuses that token, click **Use a token instead** and paste a Control Plane API token
 (`na-cpapi-…`, from the Control Plane Console: **Tokens > Create Token**). A pasted token is kept in the app's memory only. It is never saved to disk, it is only
 sent to the Navify API, and it is forgotten when the app stops.
+
+### Kubeconfig renewal
+
+A kubeconfig from Navify only works for 16 hours. Its last line says when it expires, and the VM's edge id
+is in that line, in the cluster name and in the server address:
+
+```yaml
+# Temporary access to cluster ch-vm-autocu-6932(f893a706-…). Will expire in 16.0 hours at 2026-12-02T23:26:57Z
+```
+
+The app reads both from the file itself, so this works the same for kubeconfigs pulled from Navify, uploaded,
+pasted or dropped into `kubeconfigs/` by hand. It also records when each one was saved, in
+`kubeconfigs/.kubeconfig-sources.json`. If a kubeconfig has no expiry line, it counts as expiring 16 hours
+(`kubeconfig_lifetime_hours`) after it was saved.
+
+When the app starts, and then every 5 minutes while it runs, it checks each kubeconfig. One that is due is
+downloaded again from Navify with its edge id. By default that happens once it has expired; set
+`kubeconfig_renew_early_minutes` to start earlier. The new kubeconfig is compared with the current one: until the old one
+expires, Navify may hand back the same kubeconfig. Only a different kubeconfig that expires later replaces the
+file, and that VM is then checked again. Otherwise the file is left alone and the app asks again 5 minutes
+later.
+
+The VM page shows when the kubeconfig expires. It also says so if a renewal fails, for example because you are
+not signed in or the kubeconfig names no Navify edge; the app then tries again later. Renewal uses the same
+Navify sign-in as **+ Add VM › From Navify**.
 
 Things to know about adding from the browser:
 
@@ -199,12 +233,15 @@ Copy `config.example.yaml` to `config.yaml`. Every setting is optional.
 | `display_names` | – | Friendlier names, keyed by cluster id or context name. These override names set in the app |
 | `pending_grace_minutes` | 5 | A pod Pending for longer than this is flagged |
 | `usage_warning_percent` | 90 | A VM above this CPU or memory % is flagged |
-| `evicted_unhealthy_count` | 10 | A VM with this many evicted pods or more is Unhealthy |
-| `allow_deleting_evicted_pods` | true | The VM page can delete evicted pods (per service or the whole VM). `false` keeps the app read-only |
+| `critical_namespaces` | `team-autocu` | Problems with pods in these namespaces make a VM Unhealthy; problems anywhere else only make it Warning. Empty: every namespace counts |
+| `evicted_unhealthy_count` | 10 | A VM with this many evicted pods or more in `critical_namespaces` is Unhealthy |
+| `allow_deleting_evicted_pods` | true | The VM page can delete finished pods: evicted, succeeded or failed (per service or the whole VM). `false` keeps the app read-only |
 | `navify_api_url` | `https://api.eu1-dev.anywhere.navify.com` | The Navify API used by **+ Add VM › From Navify** |
 | `navify_oidc_issuer_url`, `navify_oidc_client_id` | `…/auth`, `edge-k8s-api` | The login used to sign in to that API (through kubelogin) |
 | `navify_name_filters` | `ch-vm-`, `tr-ist-` | Only Navify edges whose name contains one of these are listed |
 | `navify_timeout_seconds` | 600 | How long to wait for Navify to build one kubeconfig |
+| `kubeconfig_lifetime_hours` | 16 | How long a kubeconfig in `kubeconfigs/` works when it does not say when it expires (Navify's do) |
+| `kubeconfig_renew_early_minutes` | 0 | Start renewing from Navify this long before a kubeconfig expires (0: when it expires) |
 | `recommendations_file` | `recommendations.yaml` | The advice shown under What to do |
 | `default_namespace` | `team-autocu` | The namespace the VM page's service list starts on. A VM without it starts on all namespaces |
 | `key_versions` | Software Version: `automation-system-management`, Language Pack Version: `static-content-server` | Versions shown at the top of each VM page: a label and the service (by name) whose version it is. Flagged in amber when most VMs run another version |
@@ -219,11 +256,20 @@ check. You still need to restart the app after changing `config.yaml`.
 | **Pod** | CrashLoopBackOff, ImagePullBackOff/ErrImagePull, CreateContainerConfigError, OOMKilled now, phase Failed or Unknown | Pending longer than 5 min, Running but not Ready, Terminating, a container crashed and restarted since the last check (noting OOMKilled; a container that exited cleanly with code 0 and was started again, as some sidecars do every hour, is not flagged) | `phase=Failed`, `reason=Evicted` |
 | **Service** | Worst pod is unhealthy, or 0 of N replicas ready | Fewer ready replicas than desired, a pod has a warning, or the Deployment's conditions say its rollout is stuck (`ProgressDeadlineExceeded`) or it cannot create pods (`ReplicaFailure`) | Evicted pods appear as an "N evicted" badge. They don't turn the service red when its replacement pods are healthy |
 | **VM (node)** | NotReady, or not reporting | Memory/Disk/PID pressure, NetworkUnavailable, CPU or memory ≥ 90% | – |
-| **Cluster** | Worst VM or service; **Unreachable** if the API or auth fails | | |
+| **Cluster** | Worst VM; **Unreachable** if the API or auth fails | | |
 
 A VM's (and cluster's) own status is only **Healthy**, **Unhealthy** or **Unreachable**. Warnings and evicted
 pods on it don't change that status: they show in its Issues column and put it under *Needs attention*.
 The exception: a VM with `evicted_unhealthy_count` (default 10) evicted pods or more is **Unhealthy**.
+
+Only unhealthy services in the project's own namespaces (`critical_namespaces`, default `team-autocu`)
+make a VM **Unhealthy**. When a VM's only unhealthy services are in other namespaces (kube-system,
+monitoring…), it is **Warning** instead. A node that is down and too many evicted pods make it
+**Unhealthy** whatever the namespace.
+
+The Issues column says which: an unhealthy `team-autocu` service shows as a red chip, an unhealthy
+service elsewhere as an amber "other svc unhealthy" chip. Choose the namespaces on the Settings page
+(**Namespaces that make a VM unhealthy**). With none chosen, every namespace counts.
 
 - **CronJobs and Jobs** are judged by their newest pod, so an old failed run doesn't stay red forever.
 - **Versions** come from the main container's image tag, as OpenLens shows it
@@ -278,7 +324,7 @@ Add rules for your own services, change the steps, or link your runbooks. Change
 an edit breaks the file, the page shows the error and keeps using the last good version.
 
 Steps can also carry an `action` (id, runner, parameters). This is reserved for buttons that run a fix, such
-as starting an Azure DevOps maintenance pipeline. The app does not run actions yet (deleting evicted pods has
+as starting an Azure DevOps maintenance pipeline. The app does not run actions yet (deleting finished pods has
 its own buttons on the VM page).
 
 ## Permissions
@@ -287,7 +333,7 @@ The check only reads (`get`/`list`): nodes, pods, events, ReplicaSets, Deploymen
 DaemonSets, Jobs and CronJobs, plus `metrics.k8s.io` for usage. If your user can't list something
 (for example cluster-wide events), that cluster shows a note and the rest still works.
 
-Deleting evicted pods also needs `create` on `pods/eviction` in their namespace, the same permission OpenLens'
+Deleting finished pods also needs `create` on `pods/eviction` in their namespace, the same permission OpenLens'
 **Remove** uses for pods (and `get` on pods, which the check already uses). Without it the page says which pods could not be deleted and why; nothing else is affected.
 
 ## Command line
@@ -309,7 +355,7 @@ cd frontend && npm run dev     # UI with hot reload on :5173, proxies /api to th
 |---|---|
 | `backend/app/clusters.py` | Finds kubeconfig contexts and builds API clients |
 | `backend/app/collector.py` | The read-only API calls |
-| `backend/app/podactions.py` | Deleting evicted pods (the only write) |
+| `backend/app/podactions.py` | Deleting finished pods: evicted, succeeded, failed (the only write) |
 | `backend/app/health.py` | Pure health rules (unit-tested) |
 | `backend/app/grouping.py` | Maps each pod to its owning workload |
 | `backend/app/store.py` | SQLite history and the change log |
