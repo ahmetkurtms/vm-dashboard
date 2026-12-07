@@ -721,6 +721,10 @@ button.chip:hover { background: var(--surface-hover); }
 .dismissable { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 6px; padding-bottom: 6px; }
 .svc-delete-row td { padding-top: 8px; padding-bottom: 10px; }
 .svc-delete-row .pod-cell { display: flex; align-items: center; gap: 10px; }
+.svc-delete-row .pod-cell { flex-wrap: wrap; }
+.delete-pods { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; }
+.delete-pods .toggle { font-size: 13px; gap: 6px; }
+.delete-pods .toggle input { width: 15px; height: 15px; }
 
 /* a service's Deployment conditions / CronJob schedule, above its pods (as OpenLens shows them) */
 .svc-facts { display: flex; flex-wrap: wrap; gap: 6px 22px; padding: 10px 16px; border-bottom: 1px solid var(--hairline); color: var(--ink-2); }

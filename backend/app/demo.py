@@ -31,7 +31,8 @@ Problems start at set times before the app started, so the history strip and cha
   lab-autocu01       bigger VM (45 GiB, 479 GiB disk) with only the platform installed
   lab-autocu02       unreachable for 35 min: the API server answers 403 Forbidden
 
-Deleting evicted pods works here too, but only pretends: the pods are hidden until the app restarts.
+Deleting finished pods (evicted, succeeded, failed) works here too, but only pretends: the pods are hidden until
+the app restarts.
 """
 
 from __future__ import annotations
@@ -43,14 +44,14 @@ import threading
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Collection, Optional
 
 from .clusters import ClusterRef
 from .collector import RawState, Unreachable, build_snapshot, new_snapshot
 from .config import Settings
 from .health import utcnow
 from .models import ClusterSnapshot
-from .podactions import PodDeleteResult, why_not
+from .podactions import FinishedKind, PodDeleteResult, why_not
 from .store import Store
 
 PROJECT = "autocu"
@@ -968,14 +969,15 @@ class DemoFleet:
             raw.pods = [p for p in raw.pods if (p["metadata"]["namespace"], p["metadata"]["name"]) not in gone]
         return raw
 
-    def delete_evicted(self, ref: ClusterRef, settings: Settings, pods: list[tuple[str, str]]) -> list[PodDeleteResult]:
-        """The demo's stand-in for podactions.delete_evicted: same checks, but it only hides the pods."""
+    def delete_pods(self, ref: ClusterRef, settings: Settings, pods: list[tuple[str, str]],
+                    kinds: Collection[FinishedKind] = ("evicted",)) -> list[PodDeleteResult]:
+        """The demo's stand-in for podactions.delete_pods: same checks, but it only hides the pods."""
         raw = self._raw(ref.id, utcnow())  # raises Unreachable for a VM that is down, like a real cluster
         live = {(p["metadata"]["namespace"], p["metadata"]["name"]): p for p in raw.pods}
         excluded = set(settings.exclude_namespaces)
         out = []
         for ns, name in pods:
-            reason = why_not(live.get((ns, name)), ns, excluded)
+            reason = why_not(live.get((ns, name)), ns, excluded, kinds)
             if reason is None:
                 with self._lock:
                     self._deleted.setdefault(ref.id, set()).add((ns, name))
@@ -995,6 +997,8 @@ class DemoFleet:
             snap.reason, snap.error = e.reason, e.error
             snap.duration_ms = rng.randint(250, 600)
         return snap
+
+    delete_evicted = delete_pods  # its first name, when only evicted pods could be deleted
 
     def seed_history(self, store: Store, settings: Settings, hours: float = 24) -> None:
         """Fills the store with checks every interval over the past `hours`, as if the app had been running.

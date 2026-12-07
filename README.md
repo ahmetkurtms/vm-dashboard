@@ -2,7 +2,8 @@
 
 A small web app that shows the health of the VMs and Kubernetes clusters we run, without opening a
 Kubernetes desktop client. It reads ordinary kubeconfig files and runs a read-only check every
-15 minutes. The one thing it can change on a cluster is deleting evicted pods, when you ask it to.
+15 minutes. The one thing it can change on a cluster is deleting finished pods (evicted, succeeded or failed), when you
+ask it to.
 
 - **Main page:** VM health in one strip (click a status to filter), then every VM in a sortable table:
   status, CPU/memory, its **Software Version** and **Language Pack Version** (the same `key_versions` as the VM
@@ -54,12 +55,16 @@ Kubernetes desktop client. It reads ordinary kubeconfig files and runs a read-on
 - **Add VM:** pick VMs from Navify's list of edge clusters, or upload or paste a kubeconfig.
 - **Remove VM:** on a VM's page, **Remove VM** deletes its kubeconfig from `kubeconfigs/` and its history.
   Kubeconfigs from `~/.kube/config` or listed in `config.yaml` are never deleted by the app.
-- **Delete evicted pods:** as in OpenLens, a VM page can delete evicted pods in bulk: **Delete evicted pods**
-  above the services deletes every evicted pod on the VM (all namespaces), and a service's expanded pod list has
-  **Delete N evicted pods** for just that service. A short "Are you sure?" comes first. Pods are removed
-  the way OpenLens removes them, with an Eviction request; for a pod that has already stopped, Kubernetes simply
-  deletes it. Each pod is read again just before and removed only if it is still evicted (the request carries
-  its uid), so running pods are never touched. The VM is checked again right after, and the page says what was
+- **Delete finished pods:** as in OpenLens, a VM page can delete pods that have stopped for good, in bulk.
+  There are three kinds: **Evicted** (the node evicted them), **Succeeded** (they ran to the end, such as a
+  Job's pods, shown as Completed) and **Failed** (they ended with an error). Tick the kinds to delete; each
+  checkbox shows how many such pods there are. **Delete N pods** above the services deletes them on the whole VM
+  (all namespaces). A service's expanded pod list has the same checkboxes and button for just that service. The
+  ticked kinds are shared by the VM and its services, and remembered in the browser (all three at first).
+  A short "Are you sure?" comes first. Pods are removed the way OpenLens removes them, with an Eviction request;
+  for a pod that has already stopped, Kubernetes simply deletes it. Each pod is read again just before and
+  removed only if it has still finished as one of the ticked kinds (the request carries its uid), so running
+  pods are never touched. The VM is checked again right after, and the page says what was
   deleted and what was not (for example when your kubeconfig's user may not evict pods). With `--demo` nothing is really deleted: the pods
   are hidden until the app restarts. Turn it off with `allow_deleting_evicted_pods: false`.
 - **History:** every check is kept in SQLite (`data/dashboard.db`) for 7 days; each VM page's recent changes
@@ -225,7 +230,7 @@ Copy `config.example.yaml` to `config.yaml`. Every setting is optional.
 | `pending_grace_minutes` | 5 | A pod Pending for longer than this is flagged |
 | `usage_warning_percent` | 90 | A VM above this CPU or memory % is flagged |
 | `evicted_unhealthy_count` | 10 | A VM with this many evicted pods or more is Unhealthy |
-| `allow_deleting_evicted_pods` | true | The VM page can delete evicted pods (per service or the whole VM). `false` keeps the app read-only |
+| `allow_deleting_evicted_pods` | true | The VM page can delete finished pods: evicted, succeeded or failed (per service or the whole VM). `false` keeps the app read-only |
 | `navify_api_url` | `https://api.eu1-dev.anywhere.navify.com` | The Navify API used by **+ Add VM › From Navify** |
 | `navify_oidc_issuer_url`, `navify_oidc_client_id` | `…/auth`, `edge-k8s-api` | The login used to sign in to that API (through kubelogin) |
 | `navify_name_filters` | `ch-vm-`, `tr-ist-` | Only Navify edges whose name contains one of these are listed |
@@ -305,7 +310,7 @@ Add rules for your own services, change the steps, or link your runbooks. Change
 an edit breaks the file, the page shows the error and keeps using the last good version.
 
 Steps can also carry an `action` (id, runner, parameters). This is reserved for buttons that run a fix, such
-as starting an Azure DevOps maintenance pipeline. The app does not run actions yet (deleting evicted pods has
+as starting an Azure DevOps maintenance pipeline. The app does not run actions yet (deleting finished pods has
 its own buttons on the VM page).
 
 ## Permissions
@@ -314,7 +319,7 @@ The check only reads (`get`/`list`): nodes, pods, events, ReplicaSets, Deploymen
 DaemonSets, Jobs and CronJobs, plus `metrics.k8s.io` for usage. If your user can't list something
 (for example cluster-wide events), that cluster shows a note and the rest still works.
 
-Deleting evicted pods also needs `create` on `pods/eviction` in their namespace, the same permission OpenLens'
+Deleting finished pods also needs `create` on `pods/eviction` in their namespace, the same permission OpenLens'
 **Remove** uses for pods (and `get` on pods, which the check already uses). Without it the page says which pods could not be deleted and why; nothing else is affected.
 
 ## Command line
@@ -336,7 +341,7 @@ cd frontend && npm run dev     # UI with hot reload on :5173, proxies /api to th
 |---|---|
 | `backend/app/clusters.py` | Finds kubeconfig contexts and builds API clients |
 | `backend/app/collector.py` | The read-only API calls |
-| `backend/app/podactions.py` | Deleting evicted pods (the only write) |
+| `backend/app/podactions.py` | Deleting finished pods: evicted, succeeded, failed (the only write) |
 | `backend/app/health.py` | Pure health rules (unit-tested) |
 | `backend/app/grouping.py` | Maps each pod to its owning workload |
 | `backend/app/store.py` | SQLite history and the change log |

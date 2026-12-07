@@ -28,8 +28,9 @@ class Settings(BaseModel):
     usage_warning_percent: float = 90
     # A VM with this many evicted pods or more is Unhealthy (fewer only show as an issue).
     evicted_unhealthy_count: int = Field(10, ge=1)
-    # The VM page can delete evicted pods (per service or the whole VM), as OpenLens can. The only change the
-    # dashboard ever makes on a cluster; turn it off for a strictly read-only dashboard.
+    # The VM page can delete finished pods: evicted, succeeded or failed (per service or the whole VM), as OpenLens
+    # can. The only change the dashboard ever makes on a cluster; turn it off for a strictly read-only dashboard.
+    # (Named when only evicted pods could be deleted; the name stays so existing config.yaml files keep working.)
     allow_deleting_evicted_pods: bool = True
     # Folders added to PATH so kubeconfig exec auth plugins (kubectl + kubelogin, aws, gke-gcloud-auth-plugin...)
     # can be found when they are not already on PATH.

@@ -253,7 +253,11 @@ export interface PodDeleteResult {
   detail: string | null;
 }
 
-export interface DeleteEvictedResult {
+/** How a pod finished: the kinds of pods the VM page can delete. */
+export type FinishedKind = "evicted" | "succeeded" | "failed";
+export const FINISHED_KINDS: FinishedKind[] = ["evicted", "succeeded", "failed"];
+
+export interface DeletePodsResult {
   results: PodDeleteResult[];
   deleted: number; // deleted or already gone
   demo: boolean; // nothing was really deleted: the demo only hides the pods

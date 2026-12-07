@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { jobPending } from "./types";
-import type { AddKubeconfigResult, Change, DeleteEvictedResult, EditableSettings, HistoryPoint, KubeconfigCheck, NavifyEdges, NavifyJob, Overview, SettingsView, VMDetail } from "./types";
+import type { AddKubeconfigResult, Change, DeletePodsResult, EditableSettings, FinishedKind, HistoryPoint, KubeconfigCheck, NavifyEdges, NavifyJob, Overview, SettingsView, VMDetail } from "./types";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init);
@@ -41,11 +41,11 @@ export const api = {
     request<KubeconfigCheck>("/api/kubeconfigs/check", json({ content })),
   addKubeconfig: (content: string, displayName?: string) =>
     request<AddKubeconfigResult>("/api/kubeconfigs", json({ content, display_name: displayName || null })),
-  // service: one service's evicted pods (its id); null: every evicted pod on the VM
-  deleteEvicted: (clusterId: string, node: string, service: string | null) =>
-    request<DeleteEvictedResult>(
-      `/api/vms/${encodeURIComponent(clusterId)}/${encodeURIComponent(node)}/delete-evicted`,
-      json({ service }),
+  // Deletes finished pods of these kinds. service: one service's (its id); null: the whole VM's
+  deletePods: (clusterId: string, node: string, service: string | null, kinds: FinishedKind[]) =>
+    request<DeletePodsResult>(
+      `/api/vms/${encodeURIComponent(clusterId)}/${encodeURIComponent(node)}/delete-pods`,
+      json({ service, kinds }),
     ),
   removeCluster: (clusterId: string) =>
     request<{ file: string; removed: string[] }>(`/api/clusters/${encodeURIComponent(clusterId)}`, { ...json({}), method: "DELETE" }),

@@ -1,12 +1,14 @@
-"""Deleting evicted pods: the one thing the dashboard changes on a cluster.
+"""Deleting finished pods (evicted, succeeded, failed): the one thing the dashboard changes on a cluster.
 
-An evicted pod has already stopped (the kubelet killed it and its controller started a replacement); what is
-left is a record that stays until someone removes it. Pods are removed the way OpenLens removes them: with an
+A finished pod has already stopped: an evicted one was killed by the kubelet (its controller started a
+replacement), a succeeded one ran to the end (e.g. a Job's), a failed one ended with an error. What is left is a
+record that stays until someone removes it. Pods are removed the way OpenLens removes them: with an
 Eviction (POST .../pods/<name>/eviction, policy/v1), not a DELETE. For a pod that has already stopped, Kubernetes
 skips the disruption budget check and simply deletes it. So the permission needed is the same as OpenLens':
 `create` on `pods/eviction`.
 
-Unlike OpenLens, each pod is read again just before, and removed only if it is still evicted; the eviction
+Unlike OpenLens, each pod is read again just before, and removed only if it is still finished in one of the
+ways asked for (evicted, succeeded, failed); the eviction
 carries the pod's uid, so a newer pod that got the same name (a StatefulSet's) is never hit. Running pods are
 never touched.
 """
@@ -15,7 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Callable, Literal, Optional
+from typing import Callable, Collection, Literal, Optional
 
 from kubernetes import client
 from kubernetes.client.exceptions import ApiException
@@ -30,6 +32,9 @@ log = logging.getLogger(__name__)
 MAX_PODS = 1000  # per request
 
 Outcome = Literal["deleted", "gone", "skipped", "forbidden", "failed"]
+# How a pod finished: the kinds of pods that can be deleted
+FinishedKind = Literal["evicted", "succeeded", "failed"]
+FINISHED_KINDS: tuple[FinishedKind, ...] = ("evicted", "succeeded", "failed")
 
 
 class PodDeleteResult(BaseModel):
@@ -39,23 +44,36 @@ class PodDeleteResult(BaseModel):
     detail: Optional[str] = None
 
 
-# (ref, settings, [(namespace, name)]) -> one result per pod
-DeleteEvicted = Callable[[ClusterRef, Settings, list[tuple[str, str]]], list[PodDeleteResult]]
+# (ref, settings, [(namespace, name)], kinds) -> one result per pod; each is deleted only if it finished as one of kinds
+DeletePods = Callable[[ClusterRef, Settings, list[tuple[str, str]], Collection[FinishedKind]], list[PodDeleteResult]]
 
 
-def is_evicted(pod: dict) -> bool:
+def finished_kind(phase: Optional[str], reason: Optional[str]) -> Optional[FinishedKind]:
+    """evicted | succeeded | failed for a pod that has stopped for good; None for one still running or starting."""
+    if phase == "Failed":
+        return "evicted" if reason == "Evicted" else "failed"
+    if phase == "Succeeded":
+        return "succeeded"
+    return None
+
+
+def pod_kind(pod: dict) -> Optional[FinishedKind]:
     st = pod.get("status") or {}
-    return st.get("phase") == "Failed" and st.get("reason") == "Evicted"
+    return finished_kind(st.get("phase"), st.get("reason"))
 
 
-def why_not(pod: Optional[dict], namespace: str, excluded: set[str]) -> Optional[tuple[Outcome, str]]:
+def why_not(pod: Optional[dict], namespace: str, excluded: set[str],
+            kinds: Collection[FinishedKind] = ("evicted",)) -> Optional[tuple[Outcome, str]]:
     """Why this pod must not be deleted (None: delete it). `pod` None: it no longer exists."""
     if namespace in excluded:
         return "skipped", "its namespace is hidden in the settings"
     if pod is None:
         return "gone", "already deleted"
-    if not is_evicted(pod):
-        return "skipped", "no longer evicted"
+    kind = pod_kind(pod)
+    if kind is None:
+        return "skipped", "it is no longer finished"
+    if kind not in kinds:
+        return "skipped", "its status changed"
     return None
 
 
@@ -79,10 +97,11 @@ def _eviction(name: str, ns: str, uid: Optional[str]) -> client.V1Eviction:
     )
 
 
-def delete_evicted(ref: ClusterRef, settings: Settings, pods: list[tuple[str, str]]) -> list[PodDeleteResult]:
-    """Removes the given pods on the cluster with an Eviction (as OpenLens does), each only if it is still
-    evicted. Raises when the cluster cannot
-    be reached at all (bad kubeconfig, login plugin failed)."""
+def delete_pods(ref: ClusterRef, settings: Settings, pods: list[tuple[str, str]],
+                kinds: Collection[FinishedKind] = ("evicted",)) -> list[PodDeleteResult]:
+    """Removes the given pods on the cluster with an Eviction (as OpenLens does), each only if it has still
+    finished as one of `kinds` (evicted, succeeded, failed). Raises when the cluster cannot be reached at all (bad
+    kubeconfig, login plugin failed)."""
     excluded = set(settings.exclude_namespaces)
     timeout = settings.request_timeout_seconds
     out: list[PodDeleteResult] = []
@@ -102,7 +121,7 @@ def delete_evicted(ref: ClusterRef, settings: Settings, pods: list[tuple[str, st
             except Exception as e:
                 result("failed", _err(e))
                 continue
-            reason = why_not(pod, ns, excluded)
+            reason = why_not(pod, ns, excluded, kinds)
             if reason:
                 result(*reason)
                 continue
@@ -118,3 +137,6 @@ def delete_evicted(ref: ClusterRef, settings: Settings, pods: list[tuple[str, st
                 continue
             result("deleted")
     return out
+
+
+delete_evicted = delete_pods  # its first name, when only evicted pods could be deleted
