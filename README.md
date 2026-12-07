@@ -182,8 +182,18 @@ delete its file from that folder.
    dashboard as soon as it is saved, and **Adding N VMs…** in the top bar brings back the progress. Up to 3
    VMs are fetched at the same time; a failed one can be retried from there.
 
-The token is kept in the app's memory only. It is never saved to disk, it is only sent to the Navify API, and
-it is forgotten when the app stops; until then the page stays connected (**Use another token** changes it).
+The token is saved on this computer only, in `data/navify-token` (next to the history database; git ignores
+`data/`), so you paste it once: after a restart the page is still connected and kubeconfig renewal can use it
+right away. It is only sent to the Navify API and never shown back. **Use another token** deletes the file. Demo
+data never reads or writes it.
+
+**When the token expires.** The app checks the saved token when it starts and every 15 minutes, and every call to
+Navify (listing, adding, renewing) tells it too. Once Navify refuses it (401/403, as with an expired or revoked
+token), every page shows **Navify token expired** under the top bar, with a **Paste a new token** button: until
+then kubeconfigs from Navify cannot be renewed. The Add VMs page shows *Token expired* and a field for the new
+one. If the token says when it expires (a JWT's `exp`), it counts as expired from then on, and a day before, the
+banner warns how long is left; the Add VMs page shows it too ("Checked 2 min ago · expires in 4h 58m"). A token
+just pasted that Navify refuses (a typo, say) is not kept.
 **Sign in with Navify** (with your Navify account instead of a token) is shown but not available yet.
 
 Without a pasted token, the app's own calls to Navify (renewing kubeconfigs, below) sign in with kubelogin, the
@@ -213,7 +223,7 @@ later.
 
 The VM page shows when the kubeconfig expires. It also says so if a renewal fails, for example because you are
 not signed in or the kubeconfig names no Navify edge; the app then tries again later. Renewal uses the token
-pasted on **+ Add VM** while the app runs, else kubelogin.
+pasted on **+ Add VM** (saved, so also after a restart), else kubelogin.
 
 Things to know about adding from the browser:
 
