@@ -26,9 +26,10 @@ every pod of a namespace), when you ask it to.
     though none of its pods fails, e.g. its only pod is not ready, **Evicted**, or **Completed** for a finished
     job run; the colour always matches the word, and the detail such as CrashLoopBackOff is in the Notes and
     the tooltip), its **version**, ready replicas, one square per **container** (grouped by pod; an evicted
-    pod is a dashed purple square), restarts and age. Click a row for its pods. A version is flagged when it
+    pod is a dashed purple square), restarts and age. Click a row for its pods. Click a column header to sort
+    by it (as on the main page); by default problems come first. A version is flagged when it
     differs from most VMs, or when the service's pods run different versions (for example a rollout that is
-    stuck). A Deployment whose rollout stopped making progress (`ProgressDeadlineExceeded`) or that cannot
+    stuck). **Only problems** does not list a service just because its version differs from most VMs. A Deployment whose rollout stopped making progress (`ProgressDeadlineExceeded`) or that cannot
     create pods (`ReplicaFailure`, e.g. a quota) is flagged with what its conditions say; its open row lists
     the conditions that are true (Available, Progressing), as OpenLens' Conditions column does. A CronJob shows
     its schedule, and its open row whether it is **suspended**, its last run and how many jobs run now.
