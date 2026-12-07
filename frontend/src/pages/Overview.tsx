@@ -235,7 +235,6 @@ function VMTable({ vms, sort, dir, onSort, fleetVersion, versionLabels, evictedL
         <tbody>
           {vms.map((vm, i) => {
             const known = vm.reachable && vm.node;
-            const sub = [vm.subtitle, vm.internal_ip].filter(Boolean).join(" · ");
             return (
               <tr key={vm.key} onClick={() => (window.location.hash = vmHref(vm))} className={selected.has(vm.key) ? "picked" : undefined}>
                 <td className="row-num">{i + 1}</td>
@@ -252,11 +251,10 @@ function VMTable({ vms, sort, dir, onSort, fleetVersion, versionLabels, evictedL
                   </td>
                 )}
                 <td>
-                  {/* one line per VM: name, then its node / IP; long names wrap instead of being cut off */}
+                  {/* the name only (its node and IP are on its page); long names wrap instead of being cut off */}
                   <a href={vmHref(vm)} className="vm-name" onClick={(e) => e.stopPropagation()}>
                     {vm.name}
                   </a>
-                  {sub && <span className="vm-ip">{sub}</span>}
                 </td>
                 <td className="mid">
                   <StatusBadge status={vm.status} title={vm.reason ?? undefined} />
