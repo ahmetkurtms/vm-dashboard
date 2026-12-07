@@ -114,9 +114,11 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
     async def lifespan(_: FastAPI):
         log.info("watching %d cluster(s)%s", len(monitor.clusters), " (demo data)" if demo else f" from {settings.kubeconfigs}")
         if start_scheduler:
-            monitor.start()
             if renewer:
-                renewer.start()  # renews kubeconfigs that are already too old right away, then keeps watching
+                # first, so that VMs the first check finds unreachable can start a renewal at once; renews kubeconfigs
+                # that are already too old right away, then keeps watching
+                renewer.start()
+            monitor.start()
         yield
         if renewer:
             renewer.stop()
@@ -186,6 +188,11 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
                     vm.kubeconfig_expires_at = renewal.expires_at
                     vm.kubeconfig_renewing = renewal.renewing
                     vm.kubeconfig_renew_error = renewal.error
+                    vm.kubeconfig_renewable = bool(renewal.edge_id)
+                    vm.kubeconfig_renew_result = renewal.result
+                    vm.kubeconfig_renew_result_at = renewal.result_at
+                    if not vm.reachable:
+                        vm.kubeconfig_confirmed_at = renewal.confirmed_at
                 details.append(vm)  # type: ignore[arg-type]
         fleet = fleet_versions(details)
         digests = fleet_digests(details, fleet)
@@ -215,7 +222,8 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
             "recommendations_error": catalog.get()[1],
             "last_run_at": monitor.last_run_at,
             "next_run_at": monitor.next_run_at,
-            "running": monitor.running,
+            "running": monitor.running,  # a check of all VMs
+            "checking": monitor.checking,  # clusters being checked now, by any check (ids)
             "kubeconfig_sources": [] if demo else settings.kubeconfigs,
             "vms": [vm.model_dump(exclude=DETAIL_ONLY) for vm in all_vms()],
         }
@@ -472,6 +480,16 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
     # Kubeconfigs from Navify expire (kubeconfig_lifetime_hours): renew them at start-up and while the app runs.
     renewer = None if demo else Renewer(settings, navify, renew_file)
 
+    def after_check(ref, snap: ClusterSnapshot) -> None:
+        """A VM that cannot be reached may only have an expired kubeconfig: ask Navify for a new one. The renewal runs
+        in the renewer's own threads, so the check (and every other check) goes on without waiting for it."""
+        if renewer and not snap.reachable:
+            path = own_file(ref)
+            if path:
+                renewer.unreachable(path)
+
+    monitor.on_checked = after_check
+
     @app.post("/api/navify/add")
     def navify_add(body: NavifyAddIn, request: Request) -> dict:
         """Adds one edge and answers when it is done (takes minutes). The UI uses /api/navify/jobs instead."""
@@ -522,6 +540,31 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
                 store.forget(c.id)
         log.info("removed kubeconfig %s (%s)", path.name, ", ".join(c.id for c in gone))
         return {"file": path.name, "removed": [c.id for c in gone]}
+
+    @app.post("/api/clusters/{cluster_id}/renew-kubeconfig")
+    def renew_kubeconfig(cluster_id: str, request: Request) -> dict:
+        """Gets the VM's kubeconfig from Navify again now, in the background (it can take minutes), whatever its
+        expiry time says. Every VM of that kubeconfig file is checked again when the new one arrives. Poll the VM for
+        kubeconfig_renewing, then kubeconfig_renew_result (or kubeconfig_renew_error)."""
+        if renewer is None:
+            raise HTTPException(409, "Renewing kubeconfigs is not available with demo data.")
+        if not local_only:
+            raise HTTPException(403, "Kubeconfigs can only be renewed when the app listens on 127.0.0.1.")
+        if not request.headers.get("content-type", "").startswith("application/json"):
+            raise HTTPException(415, "Send the request as JSON.")
+        ref = monitor.get_ref(cluster_id)
+        if ref is None:
+            raise HTTPException(404, "Unknown VM")
+        path = own_file(ref)
+        if path is None:
+            raise HTTPException(400, f"{ref.kubeconfig} is not in the app's kubeconfigs folder, so the app does not "
+                                     "renew it.")
+        state = renewer.states().get(path.name)
+        if state is None or not state.edge_id:
+            raise HTTPException(400, f"kubeconfigs/{path.name} does not name a Navify edge, so it cannot be renewed. "
+                                     "Add the VM again from Navify.")
+        started = renewer.renew_now(path)
+        return {"file": path.name, "started": started, "renewing": True}
 
     @app.post("/api/refresh")
     def refresh(cluster: Optional[str] = None) -> dict:

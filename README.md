@@ -96,7 +96,8 @@ It runs locally and listens on `127.0.0.1` only. Kubeconfig contents never leave
   How login plugins run:
   - The plugin's error output is always captured, and it never prompts in the console window.
   - VMs that share a login share one token, reused until it expires. So `kubectl oidc-login` asks you to
-    log in in the browser once, not once per VM.
+    log in in the browser once, not once per VM. One login program runs at a time, but a VM whose token is still
+    valid never waits for one (for example while the Navify sign-in waits for you in the browser).
   - A login that hangs is stopped after `auth_plugin_timeout_seconds` (default 120).
   - kubelogin's browser login listens on port 8000 by default, which this app also uses. kubelogin then
     falls back to port 18000. If your identity provider only allows `localhost:8000` as a redirect, run
@@ -187,6 +188,25 @@ downloaded again from Navify with its edge id. By default that happens once it h
 expires, Navify may hand back the same kubeconfig. Only a different kubeconfig that expires later replaces the
 file, and that VM is then checked again. Otherwise the file is left alone and the app asks again 5 minutes
 later.
+
+**A VM that cannot be reached** also gets a new kubeconfig from Navify, whatever its expiry line says: an expired
+kubeconfig is the usual cause, and the line can be missing or wrong. When a check finds a VM from `kubeconfigs/`
+unreachable, the app asks Navify for its kubeconfig in the background:
+
+- Navify hands back a **different kubeconfig**: it replaces the file and the VM is checked again right away.
+- Navify hands back **the same kubeconfig, and it has not expired**: the kubeconfig is not the problem, the VM itself
+  is unreachable. The VM says so (*kubeconfig is fine*), and the app does not ask Navify again for that kubeconfig
+  for an hour, however often the VM is found unreachable.
+
+While this runs, the main page shows *getting a new kubeconfig…* next to the VM. Getting kubeconfigs from Navify
+runs apart from the checks: a check never waits for Navify, and checking one VM (one just added, or one whose
+kubeconfig was just renewed) never waits for a check of all VMs to finish.
+
+**Renew by hand:** **Renew kubeconfig** on a VM's page gets its kubeconfig from Navify again right away, whatever its
+expiry time says, and even while the app would otherwise wait before asking again. It runs in the background (it can
+take a few minutes); the page shows when it is done and what happened: a new kubeconfig (the VM is then checked again
+with it), or the same one, still valid, so there was nothing to renew. Every VM from that kubeconfig file gets the
+new one. The button is there for kubeconfigs in `kubeconfigs/` that name their Navify edge.
 
 The VM page shows when the kubeconfig expires. It also says so if a renewal fails, for example because you are
 not signed in or the kubeconfig names no Navify edge; the app then tries again later. Renewal uses the same
@@ -359,6 +379,7 @@ cd frontend && npm run dev     # UI with hot reload on :5173, proxies /api to th
 | `backend/app/health.py` | Pure health rules (unit-tested) |
 | `backend/app/grouping.py` | Maps each pod to its owning workload |
 | `backend/app/store.py` | SQLite history and the change log |
-| `backend/app/scheduler.py` | The 15-minute job |
+| `backend/app/scheduler.py` | The 15-minute job; one lock per cluster, so checking one VM never waits for the others |
+| `backend/app/renewal.py` | Renews Navify kubeconfigs: at their expiry time, and when their VM is unreachable |
 | `backend/app/main.py` | The API, which also serves `frontend/dist` |
 | `backend/app/navify.py` | Lists Navify edges and downloads their kubeconfigs (+ Add VM › From Navify) |

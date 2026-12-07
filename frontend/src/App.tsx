@@ -93,7 +93,9 @@ export default function App() {
     }
   }
 
-  const busy = refreshing || o?.running;
+  // Check all VMs waits while all VMs are being checked; Check this VM only while this VM is being checked (a check
+  // of one VM, such as after a kubeconfig renewal, holds up no other).
+  const busy = refreshing || (clusterId ? !!o?.checking?.includes(clusterId) : o?.running);
 
   return (
     <div className="main">

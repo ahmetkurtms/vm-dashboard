@@ -76,7 +76,8 @@ class SafeExecProvider:
     """Drop-in replacement for kubernetes.config.exec_provider.ExecProvider."""
 
     timeout: float = DEFAULT_TIMEOUT
-    _lock = threading.Lock()
+    _lock = threading.Lock()  # held while a plugin runs: one at a time, so one browser login, not one per VM
+    _cache_lock = threading.Lock()  # held only to read or write _cache
     _cache: dict[str, tuple[float, Any]] = {}  # key -> (valid until, status dict or ExecPluginError)
 
     def __init__(self, exec_config, cwd, cluster=None):
@@ -91,26 +92,43 @@ class SafeExecProvider:
 
     @classmethod
     def clear_cache(cls) -> None:
-        with cls._lock:
+        with cls._cache_lock:
             cls._cache.clear()
 
     def _key(self) -> str:
         return json.dumps([self.command, self.args, self.env_items, self.api_version, self.cwd], sort_keys=True)
 
+    def _cached(self, key: str) -> Optional[dict]:
+        """The saved credential (or the saved failure, raised) while it is still valid; None when there is none."""
+        with self._cache_lock:
+            hit = self._cache.get(key)
+        if not hit or hit[0] <= time.time():
+            return None
+        if isinstance(hit[1], ExecPluginError):
+            raise hit[1]
+        return dict(hit[1])
+
+    def _save(self, key: str, valid_until: float, value: Any) -> None:
+        with self._cache_lock:
+            self._cache[key] = (valid_until, value)
+
     def run(self, previous_response=None) -> dict:
         key = self._key()
+        # A saved credential is handed out without waiting: a login running for another kubeconfig (e.g. the Navify
+        # sign-in waiting in the browser) does not hold up the VMs whose token is still valid.
+        hit = self._cached(key)
+        if hit is not None:
+            return hit
         with self._lock:  # one plugin at a time: one browser login, not one per VM
-            hit = self._cache.get(key)
-            if hit and hit[0] > time.time():
-                if isinstance(hit[1], ExecPluginError):
-                    raise hit[1]
-                return dict(hit[1])
+            hit = self._cached(key)  # another thread may have logged in while this one waited
+            if hit is not None:
+                return hit
             try:
                 status, valid_until = self._run()
             except ExecPluginError as e:
-                self._cache[key] = (time.time() + FAILURE_RETRY_SECONDS, e)
+                self._save(key, time.time() + FAILURE_RETRY_SECONDS, e)
                 raise
-            self._cache[key] = (valid_until, status)
+            self._save(key, valid_until, status)
             return dict(status)
 
     def _resolve(self, env: dict) -> str:
