@@ -5,8 +5,8 @@ Kubernetes desktop client. It reads ordinary kubeconfig files and runs a read-on
 15 minutes. The one thing it can change on a cluster is deleting pods (finished ones in bulk, one chosen pod, or
 every pod of a namespace), when you ask it to.
 
-- **Main page:** cluster health in one strip (click a status to filter), then every cluster in a sortable table:
-  status, CPU/memory, its **Software Version** and **Language Pack Version** (the same `key_versions` as the VM
+- **Main page:** cluster health in one strip (click a status to filter), then every cluster in a table (click a
+  column header to sort; by default problems come first): status, CPU/memory, its **Software Version** and **Language Pack Version** (the same `key_versions` as the VM
   page), services, pods, its issues in short (*Disk pressure*, *Unhealthy services*, *Other unhealthy
   services*, *Evicted pods*; the details are on its page) and, in a column of their own, its **suggestions**
   (💡 and how many). Services on a different version from most other VMs are not listed as issues and don't
@@ -18,9 +18,10 @@ every pod of a namespace), when you ask it to.
   scaled to 0 (`kubectl scale --replicas=0`), DaemonSets that fit no node, CronJobs with no runs left, and
   workloads that cannot create their pods (e.g. refused by an admission policy).
 - **VM page:**
-  - **Software Version** and **Language Pack Version** at the top: the versions of `automation-system-management`
-    and `static-content-server` on that VM (set by `key_versions`), in amber when most VMs run another one.
-  - **The VM:** its conditions (Ready, memory/disk/PID pressure) and CPU/memory usage.
+  - **The VM in one row:** its pods by status, its **Software Version** and **Language Pack Version** (the versions
+    of `automation-system-management` and `static-content-server`, set by `key_versions`; in amber, with what
+    most VMs run under it, when most VMs run another one), CPU/memory usage and ephemeral storage. A node problem
+    (NotReady, memory/disk/PID pressure, cordoned, high CPU/memory) shows in the VM's status at the top.
   - **Services:** one row per Deployment, StatefulSet, DaemonSet or CronJob, with the columns OpenLens shows
     for pods: its status (**Running**, **Not ready**, **Pending**, **Failed**, **Unavailable** when it is down
     though none of its pods fails, e.g. its only pod is not ready, **Evicted**, or **Completed** for a finished
