@@ -11,7 +11,7 @@ import { ServiceList, sortServices, SVC_SORT_KEYS, svcDefaultDir, type SortDir, 
 import { StatusBadge } from "../components/StatusBadge";
 import { VMStrip } from "../components/VMStrip";
 import { usePersistent } from "../hooks";
-import { finishedKind, podWord, SEVERITY, type StatusWord, timeAgo, ver, WORD_TONE } from "../format";
+import { finishedKind, podWord, SEVERITY, type StatusWord, timeAgo, WORD_TONE } from "../format";
 import { FINISHED_KINDS, type DeletePodsResult, type FinishedKind, type PodDeleteResult, type PodInfo, type Recommendation, type ServiceInfo, type VMSummary } from "../types";
 
 interface Props {
@@ -309,30 +309,6 @@ ${podFate(pod, owner)}`)) return;
               <span key={m}>{m}</span>
             ))}
           </div>
-          {vm.reachable && vm.node && vm.key_versions.length > 0 && (
-            <dl className="key-versions">
-              {vm.key_versions.map((k) => (
-                <div className="key-version" key={k.label}>
-                  <dt>{k.label}:</dt>
-                  <dd>
-                    {k.found ? (
-                      <span
-                        className={`version-tag big ${k.usual ? "drift" : ""}`}
-                        title={`${k.service}${k.usual ? `\nMost VMs run ${ver(k.usual)}` : ""}`}
-                      >
-                        {ver(k.version)}
-                      </span>
-                    ) : (
-                      <span className="faint" title={`${k.service} is not running on this VM`}>
-                        not found
-                      </span>
-                    )}
-                    {k.usual && <span className="drift-note small">≠ most VMs run {ver(k.usual)}</span>}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          )}
         </div>
         <div className="vm-header-status">
           <StatusBadge status={vm.status} size="lg" />

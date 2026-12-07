@@ -316,10 +316,11 @@ button.chip:hover { background: var(--surface-hover); }
 .vm-table th.num { text-align: right; }
 /* the middle columns (status, usage, versions, counts) sit centred under their headers */
 .vm-table th.mid, .vm-table td.mid { text-align: center; }
+.vm-table td.mid { padding-left: 8px; padding-right: 8px; } /* centred: less side room needed, so a version fits on one line */
 .vm-table th.mid { white-space: normal; } /* a long version label wraps rather than spill into the next column */
 .vm-table td.mid .mini-meter { justify-content: center; }
 .vm-table td.mid .mini-meter .bar { flex: 0 1 64px; }
-.vm-table td.mid .mini-meter .pct { width: 40px; }
+.vm-table td.mid .mini-meter .pct { width: 40px; flex: none; white-space: nowrap; } /* the bar gives way, not "16%" */
 .vm-table th:first-child { border-top-left-radius: var(--radius); }
 .vm-table th:last-child { border-top-right-radius: var(--radius); }
 .vm-table th button, .svc-table th button {
@@ -349,6 +350,9 @@ button.chip:hover { background: var(--surface-hover); }
 }
 .issues > .chip + .chip::before { content: "\00b7"; color: var(--ink-3); margin-right: 8px; font-weight: 400; }
 .chip.plain { --c: var(--ink-3); color: var(--ink-2); }
+/* cluster table: issues stay on one line; the last one is cut short (…) rather than wrapping */
+.vm-table .issues { flex-wrap: nowrap; min-width: 0; }
+.vm-table .issues > .chip:last-child { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------- meter ---------- */
 .meter-head { display: flex; justify-content: space-between; font-size: 14px; margin-bottom: 6px; }
@@ -427,10 +431,6 @@ button.chip:hover { background: var(--surface-hover); }
 .vm-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 18px; flex-wrap: wrap; }
 .vm-header h1 { font-size: 20px; font-weight: 600; overflow-wrap: anywhere; line-height: 1.2; }
 .vm-header .meta { margin-top: 2px; display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--ink-2); font-size: 13px; font-weight: 400; }
-.key-versions { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 8px 0 0; }
-.key-version { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.key-version dt { font-size: 14px; font-weight: 600; color: var(--ink-2); white-space: nowrap; }
-.key-version dd { margin: 0; display: flex; align-items: center; gap: 10px; min-width: 0; }
 .vm-header-status { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; max-width: 620px; }
 .vm-header-status .reason { font-size: 13px; font-weight: 600; text-align: right; color: var(--ink-c); }
 
@@ -464,9 +464,10 @@ button.chip:hover { background: var(--surface-hover); }
 .drift-groups li.here .drift-vms strong { color: var(--ink); }
 .strip-detail { font-size: 13px; color: var(--ink-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .strip-value { font-size: 14px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* a key version that differs from most VMs: what they run, under it */
+.strip-drift-note { font-size: 12px; font-weight: 600; color: var(--warning-ink); white-space: nowrap; font-variant-numeric: tabular-nums; margin-top: -2px; }
 .strip-meter .mini-meter { flex: 1; min-width: 0; }
 .strip-meter .mini-meter .bar { max-width: none; min-width: 24px; }
-.strip-row .conditions { gap: 4px 14px; }
 .pod-count {
   display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; margin: 0 -4px; border-radius: 6px;
   border: none; background: none; cursor: pointer; font-size: 13px; color: var(--ink-c); font-variant-numeric: tabular-nums;
@@ -474,12 +475,6 @@ button.chip:hover { background: var(--surface-hover); }
 .pod-count:hover { background: var(--surface-hover); }
 .pod-count[aria-pressed="true"] { background: var(--accent-soft); }
 
-.conditions { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; }
-.cond { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 400; color: var(--ink-2); }
-.cond.bad { color: var(--unhealthy-ink); font-weight: 600; }
-.cond.warn { color: var(--warning-ink); font-weight: 600; }
-.cond svg { flex: none; }
-.cond.ok svg { color: var(--healthy); }
 .replicas { font-size: 14px; color: var(--ink-2); font-weight: 600; font-variant-numeric: tabular-nums; }
 
 /* services — list */
