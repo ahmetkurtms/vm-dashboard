@@ -1,4 +1,4 @@
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronDown, ChevronUp, ChevronsUpDown, Lightbulb, Plus, Search, Trash2, X } from "lucide-react";
+import { ChevronDown, ChevronUp, ChevronsUpDown, Lightbulb, Plus, Search, Trash2, X } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import { api } from "../api";
 import { Donut, type Slice } from "../components/Donut";
@@ -7,7 +7,7 @@ import { StatusBadge } from "../components/StatusBadge";
 import { usePersistent } from "../hooks";
 import { mostCommon, STATUS_LABEL, timeAgo, ver } from "../format";
 import type { KeyVersion, Overview as OverviewData, Status, VMSummary } from "../types";
-import { defaultDir, needsAttention, SORT_LABEL, sortVMs, type SortDir, type SortKey } from "../vmSort";
+import { defaultDir, needsAttention, sortVMs, type SortDir, type SortKey } from "../vmSort";
 
 /** A VM's page; with `pod` ("namespace/name") the page opens with that pod's side panel. */
 export const vmHref = (vm: { cluster_id: string; node: string | null }, pod?: string) =>
@@ -116,19 +116,23 @@ function IssueChips({ vm, evictedLimit, critical, max = 4 }: { vm: VMSummary; ev
       );
     return <span className="faint">—</span>;
   }
+  // one line per row: the first issues, the last one cut short ("…") when it does not fit; no "+N". The others
+  // are named in the last one's tooltip, and all of them are on the cluster's page.
   const shown = chips.slice(0, max);
+  const rest = chips.slice(max).map((x) => x.text);
   return (
     <span className="issues">
-      {shown.map((x) => (
-        <span key={x.key} className={`chip ${x.status ? `s-${x.status}` : "plain"}`} title={x.title}>
+      {shown.map((x, i) => (
+        <span
+          key={x.key}
+          className={`chip ${x.status ? `s-${x.status}` : "plain"}`}
+          title={i === shown.length - 1 && rest.length ? `${x.title}
+
+Also: ${rest.join(", ")}` : x.title}
+        >
           {x.text}
         </span>
       ))}
-      {chips.length > max && (
-        <span className="chip plain" title={chips.slice(max).map((x) => x.text).join(", ")}>
-          +{chips.length - max}
-        </span>
-      )}
     </span>
   );
 }
@@ -164,21 +168,22 @@ function VersionCells({ vm, labels, fleetVersion, cell }: { vm: VMSummary; label
 /* ---------------------------------------------------------------- table view */
 
 // Fixed widths (table-layout: fixed) so columns never jump while searching or filtering. They are shares of the
-// width, so the columns spread evenly on any screen; Name takes what is left. "mid" columns are centred.
+// width, so the columns spread evenly on any screen; Name takes what is left (about 12.5%: "eu-vm-autocu-4103" fits
+// on one line down to a 1366 px screen; the Select column takes its room from Issues). "mid" columns are centred.
 type Column = { key: SortKey | null; label: string; className?: string; width?: number | string };
 const columns = (versionLabels: string[], selectable: boolean): Column[] => [
   { key: null, label: "#", className: "row-num", width: "3%" },
   ...(selectable ? [{ key: null, label: "Select", className: "select-cell", width: "2.5%" }] : []),
   { key: "name", label: "Name" },
-  { key: "status", label: "Status", className: "mid", width: "8.5%" },
-  { key: "cpu", label: "CPU", className: "mid", width: "8.5%" },
-  { key: "memory", label: "Memory", className: "mid", width: "8.5%" },
-  ...(versionLabels.length ? versionLabels : ["Version"]).map((label) => ({ key: null, label, className: "mid", width: "10%" })),
-  { key: "services", label: "Services", className: "mid", width: "6.5%" },
-  { key: "pods", label: "Pods", className: "mid", width: "5.5%" },
-  { key: "issues", label: "Issues", width: "18.5%" },
+  { key: "status", label: "Status", className: "mid", width: "10%" },
+  { key: "cpu", label: "CPU", className: "mid", width: "7.5%" },
+  { key: "memory", label: "Memory", className: "mid", width: "7.5%" },
+  ...(versionLabels.length ? versionLabels : ["Version"]).map((label) => ({ key: null, label, className: "mid", width: "9.5%" })),
+  { key: "services", label: "Services", className: "mid", width: "6%" },
+  { key: "pods", label: "Pods", className: "mid", width: "5%" },
+  { key: "issues", label: "Issues", width: selectable ? "14%" : "16.5%" },
   { key: null, label: "Suggestions", className: "mid", width: "6.5%" },
-  { key: "checked", label: "Checked", width: "7%" },
+  { key: "checked", label: "Checked", width: "6.5%" },
 ];
 
 function SortHeader({ col, sort, dir, onSort }: { col: Column; sort: SortKey; dir: SortDir; onSort: (k: SortKey) => void }) {
@@ -459,16 +464,6 @@ export function OverviewPage({ overview, onAddVM, onRemoved }: Props) {
               <Search size={14} aria-hidden />
               <input className="input" type="search" placeholder="Search name, IP, version…" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search clusters" />
             </label>
-            <select className="select" value={sort} onChange={(e) => { const k = e.target.value as SortKey; setSort(k); setDir(defaultDir(k)); }} aria-label="Sort by">
-              {(Object.keys(SORT_LABEL) as SortKey[]).map((k) => (
-                <option key={k} value={k}>
-                  Sort: {SORT_LABEL[k]}
-                </option>
-              ))}
-            </select>
-            <button type="button" className="btn" style={{ height: 36 }} onClick={() => setDir(dir === "asc" ? "desc" : "asc")} title={dir === "asc" ? "Ascending" : "Descending"} aria-label={`Sort direction: ${dir === "asc" ? "ascending" : "descending"}`}>
-              {dir === "asc" ? <ArrowUpNarrowWide size={15} aria-hidden /> : <ArrowDownWideNarrow size={15} aria-hidden />}
-            </button>
           </div>
         </div>
 

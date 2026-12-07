@@ -2,11 +2,11 @@
 
 A small web app that shows the health of the VMs and Kubernetes clusters we run, without opening a
 Kubernetes desktop client. It reads ordinary kubeconfig files and runs a read-only check every
-15 minutes. The one thing it can change on a cluster is deleting finished pods (evicted, succeeded or failed), when you
-ask it to.
+15 minutes. The one thing it can change on a cluster is deleting pods (finished ones in bulk, one chosen pod, or
+every pod of a namespace), when you ask it to.
 
-- **Main page:** cluster health in one strip (click a status to filter), then every cluster in a sortable table:
-  status, CPU/memory, its **Software Version** and **Language Pack Version** (the same `key_versions` as the VM
+- **Main page:** cluster health in one strip (click a status to filter), then every cluster in a table (click a
+  column header to sort; by default problems come first): status, CPU/memory, its **Software Version** and **Language Pack Version** (the same `key_versions` as the VM
   page), services, pods, its issues in short (*Disk pressure*, *Unhealthy services*, *Other unhealthy
   services*, *Evicted pods*; the details are on its page) and, in a column of their own, its **suggestions**
   (💡 and how many). Services on a different version from most other VMs are not listed as issues and don't
@@ -18,17 +18,19 @@ ask it to.
   scaled to 0 (`kubectl scale --replicas=0`), DaemonSets that fit no node, CronJobs with no runs left, and
   workloads that cannot create their pods (e.g. refused by an admission policy).
 - **VM page:**
-  - **Software Version** and **Language Pack Version** at the top: the versions of `automation-system-management`
-    and `static-content-server` on that VM (set by `key_versions`), in amber when most VMs run another one.
-  - **The VM:** its conditions (Ready, memory/disk/PID pressure) and CPU/memory usage.
+  - **The VM in one row:** its pods by status, its **Software Version** and **Language Pack Version** (the versions
+    of `automation-system-management` and `static-content-server`, set by `key_versions`; in amber, with what
+    most VMs run under it, when most VMs run another one), CPU/memory usage and ephemeral storage. A node problem
+    (NotReady, memory/disk/PID pressure, cordoned, high CPU/memory) shows in the VM's status at the top.
   - **Services:** one row per Deployment, StatefulSet, DaemonSet or CronJob, with the columns OpenLens shows
     for pods: its status (**Running**, **Not ready**, **Pending**, **Failed**, **Unavailable** when it is down
     though none of its pods fails, e.g. its only pod is not ready, **Evicted**, or **Completed** for a finished
     job run; the colour always matches the word, and the detail such as CrashLoopBackOff is in the Notes and
     the tooltip), its **version**, ready replicas, one square per **container** (grouped by pod; an evicted
-    pod is a dashed purple square), restarts and age. Click a row for its pods. A version is flagged when it
+    pod is a dashed purple square), restarts and age. Click a row for its pods. Click a column header to sort
+    by it (as on the main page); by default problems come first. A version is flagged when it
     differs from most VMs, or when the service's pods run different versions (for example a rollout that is
-    stuck). A Deployment whose rollout stopped making progress (`ProgressDeadlineExceeded`) or that cannot
+    stuck). **Only problems** does not list a service just because its version differs from most VMs. A Deployment whose rollout stopped making progress (`ProgressDeadlineExceeded`) or that cannot
     create pods (`ReplicaFailure`, e.g. a quota) is flagged with what its conditions say; its open row lists
     the conditions that are true (Available, Progressing), as OpenLens' Conditions column does. A CronJob shows
     its schedule, and its open row whether it is **suspended**, its last run and how many jobs run now.
@@ -47,13 +49,25 @@ ask it to.
   - Click a pod for details: its version, image, pulled digest, pull status and policy, reason, message,
     containers, restarts, **QoS class**, its **conditions** (PodScheduled, Initialized, ContainersReady,
     Ready) and **its own events**.
+  - **Pod logs**, as OpenLens' Logs tab: the 📜 button at the end of a pod row (or **Logs** in the pod's details)
+    opens them in a panel at the bottom of the page (drag its top edge to resize). It shows the last 500 lines
+    of one container (pick it, init containers too), 500 more each time you scroll to the top, and new lines
+    every 5 seconds while it runs; **Newest** jumps back down. **Timestamps** shows the time Kubernetes stored
+    with each line (in your time zone), **Previous container** the run before the last restart (what a
+    crashing container printed), **Wrap** wraps long lines. Search (Ctrl+F; Enter / Shift+Enter for the
+    next / previous match) marks every match. **Download** saves the lines shown or the whole log (up to 20 MiB).
+    A container that has not started has no logs yet: the panel shows what Kubernetes says. With `--demo` the
+    lines are made up.
 - **What to do:** for each problem, the app suggests a fix, with commands ready to paste
   (see [Recommendations](#recommendations)).
 - **Settings page** (⚙ top right): theme, plus the `config.yaml` options as simple choices: check interval,
   history length, warning thresholds, timeouts, namespaces to hide and VM display names. Changes apply right
   away (no restart) and are written into `config.yaml`, keeping its comments. Kubeconfig paths and
   `extra_path` are shown but can only be changed in the file, because they decide which login programs run.
-- **Add VM:** pick VMs from Navify's list of edge clusters, or upload or paste a kubeconfig.
+- **Add VM:** a page of its own (and the first page while there are no VMs): connect to Navify with an API
+  token, pick VMs from its list of edge clusters, or upload or paste a kubeconfig. When the app is opened in
+  a new tab, a short opening (about 1.4 s, click to skip) shows once; it is left out when the system asks for
+  less motion.
 - **Remove VM:** on a VM's page, **Remove VM** deletes its kubeconfig from `kubeconfigs/` and its history.
   On the main page, tick one or more clusters (the rows are numbered) and press **Remove**; the confirmation
   names every cluster that goes, including others from the same kubeconfig file. Clusters from a kubeconfig
@@ -71,6 +85,13 @@ ask it to.
   pods are never touched. The VM is checked again right after, and the page says what was
   deleted and what was not (for example when your kubeconfig's user may not evict pods). With `--demo` nothing is really deleted: the pods
   are hidden until the app restarts. Turn it off with `allow_deleting_evicted_pods: false`.
+- **Delete a pod or a namespace's pods:** in a service's open row, the 🗑 at the end of each pod row deletes
+  that pod, whatever its state. With a namespace chosen above the services, **Delete all N pods in
+  *namespace*** deletes every pod of that namespace on this VM, running ones too (pods on other VMs of the
+  same cluster are not touched). This is a restart: pods of a Deployment, StatefulSet, DaemonSet or Job are
+  started again by it, while a pod that nothing manages is gone for good; the "Are you sure?" says which. The
+  namespace itself and everything else in it stay. They are removed with an Eviction too, so a
+  PodDisruptionBudget can refuse a running pod (the page says so). Same setting as above.
 - **History:** every check is kept in SQLite (`data/dashboard.db`) for 7 days; each VM page's recent changes
   come from it.
 
@@ -108,9 +129,9 @@ It runs locally and listens on `127.0.0.1` only. Kubeconfig contents never leave
 1. Double-click `start.bat`, or run it from a terminal. The first run creates the Python
    environment and builds the UI. When a `git pull` changes the UI, the next start rebuilds it by itself.
 2. Open http://127.0.0.1:8000.
-3. Click **+ Add VM**. On **From Navify**, sign in, tick the VMs you want and click **Add**. Or, on the
-   other tabs, upload a kubeconfig file or paste its text. The app saves each kubeconfig and checks those
-   VMs right away.
+3. The first time, the app opens on **Welcome to VM Dashboard** (later: **+ Add VM**). Paste a Navify API
+   token and click **Connect**, tick the VMs you want and click **Add**. Or, under **Have a kubeconfig?**,
+   upload a kubeconfig file or paste its text. The app saves each kubeconfig and checks those VMs right away.
 
 The first check runs at startup. After that it runs every 15 minutes, or whenever you press
 **Check all VMs now** / **Check this VM now**.
@@ -138,8 +159,10 @@ project was downloaded as a ZIP), right-click it and choose **Open** once. If it
 
 ## Adding VMs
 
-- **From Navify:** **+ Add VM › From Navify** lists the VMs (edge clusters) in Navify. See below.
-- **From a kubeconfig:** **+ Add VM › Upload file / Paste text**. Each context in the kubeconfig becomes one
+- **From Navify:** **+ Add VM** (step 1 *Connect to Navify*, step 2 *Pick VMs*) lists the VMs (edge clusters)
+  in Navify. See below.
+- **From a kubeconfig:** **+ Add VM › Have a kubeconfig?** (upload a file or paste its text). Each context in
+  the kubeconfig becomes one
   VM. If the kubeconfig has a single context, you can give the VM a display name.
 - **By hand:** drop kubeconfig files into the `kubeconfigs/` folder. New files are picked up at the
   next check.
@@ -149,24 +172,34 @@ delete its file from that folder.
 
 ### From Navify
 
-1. Click **Sign in and list VMs**. The app asks Navify (`GET /edges`) for its edge clusters and lists those
-   whose name contains `ch-vm-` or `tr-ist-` (`navify_name_filters`). VMs already on the dashboard are
-   marked *already added*.
+1. Paste a Control Plane API token (`na-cpapi-…`, from the Control Plane Console: **Tokens > Create Token**)
+   and click **Connect**. The app asks Navify (`GET /edges`) for its edge clusters and lists those whose name
+   contains `ch-vm-` or `tr-ist-` (`navify_name_filters`). VMs already on the dashboard are marked *already
+   added*. If Navify refuses the token, the page says so and asks for another one.
 2. Tick the VMs to add (or **Select all**), then click **Add**. For each one the app downloads its
    kubeconfig (`GET /edges/{id}/kubeconfig?m2m=false&wait=true`), saves it in `kubeconfigs/` under the VM's
    name, and checks it. Navify builds each kubeconfig on request, so this can take a few minutes. It runs
-   in the background: you can close the dialog (or reload the page) and keep working. Each VM shows up on the
-   dashboard as soon as it is saved, and **Adding N VMs…** in the top bar reopens the progress. Up to 3 VMs
-   are fetched at the same time; a failed one can be retried from there.
+   in the background: you can leave the page (or reload it) and keep working. Each VM shows up on the
+   dashboard as soon as it is saved, and **Adding N VMs…** in the top bar brings back the progress. Up to 3
+   VMs are fetched at the same time; a failed one can be retried from there.
 
-Signing in uses kubelogin, the same login as the VMs' kubeconfigs: the app runs
-`kubectl oidc-login get-token` with Navify's issuer and client id (`navify_oidc_issuer_url`,
-`navify_oidc_client_id`). The first time, a browser window opens for you to log in. After that the saved
-login is reused, so kubectl and kubelogin must be installed (see [Requirements](#requirements)).
+The token is saved on this computer only, in `data/navify-token` (next to the history database; git ignores
+`data/`), so you paste it once: after a restart the page is still connected and kubeconfig renewal can use it
+right away. It is only sent to the Navify API and never shown back. **Use another token** deletes the file. Demo
+data never reads or writes it.
 
-If Navify refuses that token, click **Use a token instead** and paste a Control Plane API token
-(`na-cpapi-…`, from the Control Plane Console: **Tokens > Create Token**). A pasted token is kept in the app's memory only. It is never saved to disk, it is only
-sent to the Navify API, and it is forgotten when the app stops.
+**When the token expires.** The app checks the saved token when it starts and every 15 minutes, and every call to
+Navify (listing, adding, renewing) tells it too. Once Navify refuses it (401/403, as with an expired or revoked
+token), every page shows **Navify token expired** under the top bar, with a **Paste a new token** button: until
+then kubeconfigs from Navify cannot be renewed. The Add VMs page shows *Token expired* and a field for the new
+one. If the token says when it expires (a JWT's `exp`), it counts as expired from then on, and a day before, the
+banner warns how long is left; the Add VMs page shows it too ("Checked 2 min ago · expires in 4h 58m"). A token
+just pasted that Navify refuses (a typo, say) is not kept.
+**Sign in with Navify** (with your Navify account instead of a token) is shown but not available yet.
+
+Without a pasted token, the app's own calls to Navify (renewing kubeconfigs, below) sign in with kubelogin, the
+same login as the VMs' kubeconfigs: the app runs `kubectl oidc-login get-token` with Navify's issuer and
+client id (`navify_oidc_issuer_url`, `navify_oidc_client_id`).
 
 ### Kubeconfig renewal
 
@@ -209,8 +242,8 @@ with it), or the same one, still valid, so there was nothing to renew. Every VM 
 new one. The button is there for kubeconfigs in `kubeconfigs/` that name their Navify edge.
 
 The VM page shows when the kubeconfig expires. It also says so if a renewal fails, for example because you are
-not signed in or the kubeconfig names no Navify edge; the app then tries again later. Renewal uses the same
-Navify sign-in as **+ Add VM › From Navify**.
+not signed in or the kubeconfig names no Navify edge; the app then tries again later. Renewal uses the token
+pasted on **+ Add VM** (saved, so also after a restart), else kubelogin.
 
 Things to know about adding from the browser:
 
@@ -255,8 +288,8 @@ Copy `config.example.yaml` to `config.yaml`. Every setting is optional.
 | `usage_warning_percent` | 90 | A VM above this CPU or memory % is flagged |
 | `critical_namespaces` | `team-autocu` | Problems with pods in these namespaces make a VM Unhealthy; problems anywhere else only make it Warning. Empty: every namespace counts |
 | `evicted_unhealthy_count` | 10 | A VM with this many evicted pods or more in `critical_namespaces` is Unhealthy |
-| `allow_deleting_evicted_pods` | true | The VM page can delete finished pods: evicted, succeeded or failed (per service or the whole VM). `false` keeps the app read-only |
-| `navify_api_url` | `https://api.eu1-dev.anywhere.navify.com` | The Navify API used by **+ Add VM › From Navify** |
+| `allow_deleting_evicted_pods` | true | The VM page can delete pods: finished ones (evicted, succeeded or failed, per service or the whole VM), one chosen pod, or every pod of a namespace. `false` keeps the app read-only |
+| `navify_api_url` | `https://api.eu1-dev.anywhere.navify.com` | The Navify API used by **+ Add VM** |
 | `navify_oidc_issuer_url`, `navify_oidc_client_id` | `…/auth`, `edge-k8s-api` | The login used to sign in to that API (through kubelogin) |
 | `navify_name_filters` | `ch-vm-`, `tr-ist-` | Only Navify edges whose name contains one of these are listed |
 | `navify_timeout_seconds` | 600 | How long to wait for Navify to build one kubeconfig |
@@ -344,7 +377,7 @@ Add rules for your own services, change the steps, or link your runbooks. Change
 an edit breaks the file, the page shows the error and keeps using the last good version.
 
 Steps can also carry an `action` (id, runner, parameters). This is reserved for buttons that run a fix, such
-as starting an Azure DevOps maintenance pipeline. The app does not run actions yet (deleting finished pods has
+as starting an Azure DevOps maintenance pipeline. The app does not run actions yet (deleting pods has
 its own buttons on the VM page).
 
 ## Permissions
@@ -353,7 +386,9 @@ The check only reads (`get`/`list`): nodes, pods, events, ReplicaSets, Deploymen
 DaemonSets, Jobs and CronJobs, plus `metrics.k8s.io` for usage. If your user can't list something
 (for example cluster-wide events), that cluster shows a note and the rest still works.
 
-Deleting finished pods also needs `create` on `pods/eviction` in their namespace, the same permission OpenLens'
+Pod logs need `get` on `pods/log` in the pod's namespace, as in OpenLens; without it the logs panel says so.
+
+Deleting pods also needs `create` on `pods/eviction` in their namespace, the same permission OpenLens'
 **Remove** uses for pods (and `get` on pods, which the check already uses). Without it the page says which pods could not be deleted and why; nothing else is affected.
 
 ## Command line
@@ -375,11 +410,12 @@ cd frontend && npm run dev     # UI with hot reload on :5173, proxies /api to th
 |---|---|
 | `backend/app/clusters.py` | Finds kubeconfig contexts and builds API clients |
 | `backend/app/collector.py` | The read-only API calls |
-| `backend/app/podactions.py` | Deleting finished pods: evicted, succeeded, failed (the only write) |
+| `backend/app/podlogs.py` | Reading a pod's logs, as OpenLens' Logs tab |
+| `backend/app/podactions.py` | Deleting pods: finished ones, one pod, a namespace's (the only write) |
 | `backend/app/health.py` | Pure health rules (unit-tested) |
 | `backend/app/grouping.py` | Maps each pod to its owning workload |
 | `backend/app/store.py` | SQLite history and the change log |
 | `backend/app/scheduler.py` | The 15-minute job; one lock per cluster, so checking one VM never waits for the others |
 | `backend/app/renewal.py` | Renews Navify kubeconfigs: at their expiry time, and when their VM is unreachable |
 | `backend/app/main.py` | The API, which also serves `frontend/dist` |
-| `backend/app/navify.py` | Lists Navify edges and downloads their kubeconfigs (+ Add VM › From Navify) |
+| `backend/app/navify.py` | Lists Navify edges and downloads their kubeconfigs (+ Add VM) |

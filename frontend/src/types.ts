@@ -292,6 +292,7 @@ export interface Overview {
   checking: string[]; // clusters being checked now, by any check (ids): one just added, one just renewed...
   kubeconfig_sources: string[];
   recommendations_error: string | null;
+  navify_token: NavifyTokenStatus | null; // null with demo data
   vms: VMSummary[];
 }
 
@@ -346,6 +347,23 @@ export interface NavifyEdges {
   pasted_token: boolean; // signed in with a pasted token rather than kubelogin
 }
 
+/** What the backend knows about the pasted Navify token (never the token itself). */
+export interface NavifyTokenStatus {
+  state: "none" | "unchecked" | "ok" | "expired"; // none: no token; expired: Navify refused it, or it says it expired
+  checked_at: string | null; // when Navify last answered a call made with it
+  expires_at: string | null; // when it stops working, if the token says so
+  message: string | null; // why it counts as expired
+}
+
+/** Whether a Navify token is in use (pasted on the Add VMs page, saved in the app's data/ folder). */
+export interface NavifyStatus {
+  pasted_token: boolean;
+  token: NavifyTokenStatus;
+  api_url: string;
+  filters: string[]; // only edges whose name contains one of these are listed
+  available: boolean; // false with demo data, or when the app does not listen on 127.0.0.1
+}
+
 /** An edge being added from Navify in the background (the backend keeps going when the dialog or page closes). */
 export interface NavifyJob {
   id: string; // the edge id
@@ -382,4 +400,11 @@ export interface SettingsView {
   clusters: { id: string; context: string; name: string; display_name: string }[];
   read_only: { kubeconfigs: string[]; extra_path: string[]; kubeconfig_dir: string };
   saved?: boolean;
+}
+
+/** A pod's log lines, as /api/vms/.../pods/<ns>/<pod>/logs gives them: each starts with its RFC 3339 timestamp. */
+export interface LogLines {
+  lines: string[];
+  more: boolean; // as many lines as asked for came back: older ones may exist
+  truncated: boolean; // the whole log was cut (it is very big)
 }

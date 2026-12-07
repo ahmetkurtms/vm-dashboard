@@ -21,6 +21,7 @@ from .kubeconfigs import (MAX_BYTES, KubeconfigCheck, forget_names, forget_sourc
 from .models import ClusterSnapshot
 from .navify import ID_RE, Jobs, Navify, NavifyError
 from .podactions import MAX_PODS, DeletePods, FinishedKind, delete_pods as delete_on_cluster, finished_kind
+from .podlogs import MAX_TAIL_LINES, TAIL_LINES, LogsError, ReadLogs, read_logs as read_logs_on_cluster
 from .renewal import Renewer
 from .scheduler import Monitor
 from .store import Store
@@ -55,6 +56,13 @@ class DeletePodsIn(BaseModel):
     service: Optional[str] = Field(None, max_length=600)  # a service id (namespace/Kind/name); None: the whole VM
     # which finished pods: evicted, succeeded (e.g. a Job's that ran to the end), failed (ended with an error)
     kinds: list[FinishedKind] = Field(default_factory=lambda: ["evicted"], min_length=1, max_length=3)
+
+
+class DeleteAnyPodsIn(BaseModel):
+    """Pods of one namespace on the VM, whatever their state (running ones too): all of them, or one by name."""
+
+    namespace: str = Field(..., min_length=1, max_length=253)
+    pod: Optional[str] = Field(None, min_length=1, max_length=253)  # None: every pod of the namespace on the VM
 
 
 class SettingsIn(BaseModel):
@@ -105,10 +113,12 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
         fleet.seed_history(store, settings)
         monitor = Monitor(settings, store, fleet.refs, fleet.collect)
         delete_pods: DeletePods = fleet.delete_pods  # pretends: hides the pods until a restart
+        read_logs: ReadLogs = fleet.read_logs  # made-up lines
     else:
         store = Store(settings.db_path)
         monitor = Monitor(settings, store)
         delete_pods = delete_on_cluster
+        read_logs = read_logs_on_cluster
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -118,8 +128,11 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
                 # first, so that VMs the first check finds unreachable can start a renewal at once; renews kubeconfigs
                 # that are already too old right away, then keeps watching
                 renewer.start()
+            if not demo:
+                navify.start_watching()  # is the saved Navify token still good? now, then every 15 minutes
             monitor.start()
         yield
+        navify.stop_watching()
         if renewer:
             renewer.stop()
         monitor.stop()
@@ -225,6 +238,8 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
             "running": monitor.running,  # a check of all VMs
             "checking": monitor.checking,  # clusters being checked now, by any check (ids)
             "kubeconfig_sources": [] if demo else settings.kubeconfigs,
+            # whether the pasted Navify token still works: every page warns when it has expired
+            "navify_token": None if demo else navify.token_status().model_dump(),
             "vms": [vm.model_dump(exclude=DETAIL_ONLY) for vm in all_vms()],
         }
 
@@ -237,14 +252,10 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
         vm.can_delete_evicted = settings.allow_deleting_evicted_pods and local_only and vm.reachable
         return vm
 
-    @app.post("/api/vms/{cluster_id}/{node}/delete-pods")
-    @app.post("/api/vms/{cluster_id}/{node}/delete-evicted")  # its first name, when only evicted pods could be deleted
-    def delete_finished_pods(cluster_id: str, node: str, body: DeletePodsIn, request: Request) -> dict:
-        """Deletes the finished pods (body.kinds: evicted, succeeded, failed) the VM page shows, one service's or all
-        of the VM's, then checks the VM again. Each pod is deleted only if it has still finished that way; running
-        pods are never touched. With demo data nothing is deleted: the pods are hidden."""
+    def vm_to_delete_on(cluster_id: str, node: str, request: Request):
+        """The VM's cluster and its last check, after the checks every pod deletion needs."""
         if not settings.allow_deleting_evicted_pods:
-            raise HTTPException(403, "Deleting finished pods is turned off in the settings.")
+            raise HTTPException(403, "Deleting pods is turned off in the settings.")
         if not local_only:
             raise HTTPException(403, "Pods can only be deleted when the app listens on 127.0.0.1.")
         if not request.headers.get("content-type", "").startswith("application/json"):
@@ -255,6 +266,38 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
         vm = next((v for v in vms_of(latest(ref), detail=True) if v.node == (node if node != NO_NODE else None)), None)
         if vm is None:
             raise HTTPException(404, "Unknown VM")
+        return ref, vm
+
+    def run_delete(ref, vm, pods: list[tuple[str, str]], kinds: Optional[set[FinishedKind]], what: str) -> dict:
+        """Deletes the pods (each only if it still finished as one of kinds; None: any pod), logs it, then checks
+        the VM again."""
+        if len(pods) > MAX_PODS:
+            raise HTTPException(400, f"Too many pods at once ({len(pods)}); delete at most {MAX_PODS} per request.")
+        if not pods:
+            return {"results": [], "deleted": 0, "demo": demo}
+        with delete_lock:
+            try:
+                results = delete_pods(ref, settings, pods, kinds)
+            except Exception as e:  # cannot reach the cluster at all: nothing was deleted
+                log.warning("deleting pods on %s failed: %s", vm.key, e)
+                raise HTTPException(502, f"Could not reach the VM, nothing was deleted: {getattr(e, 'error', None) or e}")
+        done = [r for r in results if r.outcome in ("deleted", "gone")]
+        log.info("%s %d of %d %s on %s: %s", "hid (demo)" if demo else "deleted", len(done), len(pods), what, vm.key,
+                 ", ".join(f"{r.namespace}/{r.name}" for r in done))
+        for r in results:
+            if r.outcome not in ("deleted", "gone"):
+                log.info("  not deleted: %s/%s: %s (%s)", r.namespace, r.name, r.outcome, r.detail)
+        if done:
+            monitor.run_one(ref.id)  # the page shows the pods gone (and the VM's status) right away
+        return {"results": [r.model_dump() for r in results], "deleted": len(done), "demo": demo}
+
+    @app.post("/api/vms/{cluster_id}/{node}/delete-pods")
+    @app.post("/api/vms/{cluster_id}/{node}/delete-evicted")  # its first name, when only evicted pods could be deleted
+    def delete_finished_pods(cluster_id: str, node: str, body: DeletePodsIn, request: Request) -> dict:
+        """Deletes the finished pods (body.kinds: evicted, succeeded, failed) the VM page shows, one service's or all
+        of the VM's, then checks the VM again. Each pod is deleted only if it has still finished that way; running
+        pods are never touched. With demo data nothing is deleted: the pods are hidden."""
+        ref, vm = vm_to_delete_on(cluster_id, node, request)
         services = vm.services
         if body.service is not None:
             services = [s for s in services if s.id == body.service]
@@ -264,25 +307,45 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
         kinds = set(body.kinds)
         pods = [(p.namespace, p.name) for s in services for p in s.pods
                 if finished_kind(p.phase, "Evicted" if p.status == "evicted" else p.reason) in kinds]
-        if len(pods) > MAX_PODS:
-            raise HTTPException(400, f"Too many pods at once ({len(pods)}); delete at most {MAX_PODS} per request.")
-        if not pods:
-            return {"results": [], "deleted": 0, "demo": demo}
-        with delete_lock:
-            try:
-                results = delete_pods(ref, settings, pods, kinds)
-            except Exception as e:  # cannot reach the cluster at all: nothing was deleted
-                log.warning("deleting finished pods on %s failed: %s", vm.key, e)
-                raise HTTPException(502, f"Could not reach the VM, nothing was deleted: {getattr(e, 'error', None) or e}")
-        done = [r for r in results if r.outcome in ("deleted", "gone")]
-        log.info("%s %d of %d %s pod(s) on %s%s: %s", "hid (demo)" if demo else "deleted", len(done), len(pods),
-                 "/".join(sorted(kinds)), vm.key, f" ({body.service})" if body.service else "", ", ".join(f"{r.namespace}/{r.name}" for r in done))
-        for r in results:
-            if r.outcome not in ("deleted", "gone"):
-                log.info("  not deleted: %s/%s: %s (%s)", r.namespace, r.name, r.outcome, r.detail)
-        if done:
-            monitor.run_one(cluster_id)  # the page shows the pods gone (and the VM's status) right away
-        return {"results": [r.model_dump() for r in results], "deleted": len(done), "demo": demo}
+        what = f"{'/'.join(sorted(kinds))} pod(s){f' ({body.service})' if body.service else ''}"
+        return run_delete(ref, vm, pods, kinds, what)
+
+    @app.post("/api/vms/{cluster_id}/{node}/delete-namespace-pods")
+    def delete_any_pods(cluster_id: str, node: str, body: DeleteAnyPodsIn, request: Request) -> dict:
+        """Deletes one pod (body.pod) or every pod of a namespace on the VM, whatever its state: running ones too.
+        Pods a Deployment, StatefulSet... owns are started again by it. Only pods the VM's last check saw on this
+        VM (its node) are deleted, so on a cluster of several VMs the others' pods are not touched."""
+        ref, vm = vm_to_delete_on(cluster_id, node, request)
+        pods = [(p.namespace, p.name) for s in vm.services for p in s.pods
+                if p.namespace == body.namespace and (body.pod is None or p.name == body.pod)]
+        if body.pod is not None and not pods:
+            raise HTTPException(404, "Unknown pod: it was not on this VM at its last check.")
+        what = f"pod {body.namespace}/{body.pod}" if body.pod else f"pod(s) in namespace {body.namespace}"
+        return run_delete(ref, vm, pods, None, what)
+
+    @app.get("/api/vms/{cluster_id}/{node}/pods/{namespace}/{pod}/logs")
+    def pod_logs(cluster_id: str, node: str, namespace: str, pod: str, container: Optional[str] = None,
+                 tail_lines: Optional[int] = Query(TAIL_LINES, ge=1, le=MAX_TAIL_LINES), all: bool = False,
+                 previous: bool = False, after: Optional[str] = Query(None, max_length=64)) -> dict:
+        """A pod's log lines, with timestamps, as OpenLens' Logs tab shows them: the last tail_lines of one container
+        (previous: its run before the last restart), the whole log (all), or only the lines after the line
+        timestamped `after` (to follow it). Only for a pod the VM's last check saw on this VM."""
+        ref = monitor.get_ref(cluster_id)
+        if ref is None:
+            raise HTTPException(404, "Unknown VM")
+        vm = next((v for v in vms_of(latest(ref), detail=True) if v.node == (node if node != NO_NODE else None)), None)
+        if vm is None:
+            raise HTTPException(404, "Unknown VM")
+        found = next((p for s in vm.services for p in s.pods if p.namespace == namespace and p.name == pod), None)
+        if found is None or namespace in settings.exclude_namespaces:
+            raise HTTPException(404, "Unknown pod: it was not on this VM at its last check.")
+        if container is not None and found.containers and container not in {c.name for c in found.containers}:
+            raise HTTPException(404, f"The pod has no container {container}.")
+        try:
+            result = read_logs(ref, settings, namespace, pod, container, None if all else tail_lines, previous, after)
+        except LogsError as e:
+            raise HTTPException(e.status, str(e))
+        return result.model_dump()
 
     @app.get("/api/clusters/{cluster_id}", response_model=ClusterSnapshot)
     def cluster(cluster_id: str) -> ClusterSnapshot:
@@ -413,7 +476,7 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
 
     # ---- adding VMs from Navify
 
-    navify = Navify(settings)
+    navify = Navify(settings, remember=not demo)  # demo data never reads or writes the saved token
     save_lock = threading.Lock()  # one kubeconfig saved (and the VM list rebuilt) at a time
 
     def known_vm_names() -> set[str]:
@@ -438,9 +501,22 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
             "pasted_token": navify.using_pasted_token,
         }
 
+    @app.get("/api/navify/status")
+    def navify_status() -> dict:
+        """Whether a token is in use, pasted now or saved by an earlier run (the Add VMs page then lists the VMs
+        right away), and where Navify is. Says only yes or no about the token; the token never leaves the backend."""
+        return {
+            "pasted_token": navify.using_pasted_token,
+            "token": navify.token_status().model_dump(),  # still accepted? expires when? (never the token)
+            "api_url": settings.navify_api_url,
+            "filters": settings.navify_name_filters,
+            "available": not demo and local_only,  # adding VMs works here at all
+        }
+
     @app.post("/api/navify/token")
     def navify_token(body: NavifyTokenIn, request: Request) -> dict:
-        """Use a pasted token instead of signing in (kept in memory only); an empty token goes back to signing in."""
+        """Use a pasted token instead of signing in (saved in data/ for the next run); an empty token removes it
+        and goes back to signing in."""
         _kubeconfig_guard(request)
         navify.set_token(body.token)
         return {"pasted_token": navify.using_pasted_token}

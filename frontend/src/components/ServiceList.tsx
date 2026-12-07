@@ -1,6 +1,6 @@
-import { ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, ChevronsUpDown, ChevronUp, Loader2, ScrollText, Trash2 } from "lucide-react";
 import { Fragment, type MouseEvent, useState } from "react";
-import { age, clockTime, containerTone, finishedKind, IMAGE_LABEL, newestPod, podText, podTone, serviceWord, shortDigest, ver, WORD_TONE } from "../format";
+import { age, byName, clockTime, containerTone, finishedKind, IMAGE_LABEL, newestPod, podText, podTone, serviceWord, shortDigest, ver, WORD_TONE } from "../format";
 import type { FinishedKind, PodInfo, Recommendation, ServiceInfo, Status } from "../types";
 import { DeletePods } from "./DeletePods";
 import { AdviceLink } from "./Recommendations";
@@ -13,18 +13,84 @@ interface Props {
   adviceFor: (s: ServiceInfo) => Recommendation | undefined;
   onAdvice: (s: ServiceInfo, advice: Recommendation) => void; // opens the side panel with that advice
   onPodClick: (pod: PodInfo) => void;
+  onPodLogs: (pod: PodInfo) => void; // opens the pod's logs
   onlyProblems: boolean;
   checkedAt: string | null; // the VM's last check: pod ages are measured then
-  // set when the VM's finished pods (evicted, succeeded, failed) may be deleted
+  sort: SvcSortKey;
+  dir: SortDir;
+  onSort: (k: SvcSortKey) => void; // a column header was clicked
+  // set when the VM's pods may be deleted: the finished ones of a service, or any one pod
   deletePods?: {
     kinds: FinishedKind[]; // the kinds ticked (shared with the VM's own control)
     onKinds: (kinds: FinishedKind[]) => void;
     onDelete: (s: ServiceInfo) => void;
-    deleting: string | null; // the service whose pods are being deleted ("" = the whole VM)
+    onDeletePod: (p: PodInfo) => void; // one pod, whatever its state
+    // what is being deleted: "" the whole VM, a service id, "ns:<namespace>", or "pod:<namespace>/<name>"
+    deleting: string | null;
   };
 }
 
 const MAX_SQUARES = 30;
+
+/* ---------------------------------------------------------------- sorting, by clicking a column header */
+
+export type SvcSortKey = "name" | "status" | "version" | "ready" | "restarts" | "age";
+export type SortDir = "asc" | "desc";
+export const SVC_SORT_KEYS: SvcSortKey[] = ["name", "status", "version", "ready", "restarts", "age"];
+
+/** Name and Ready start ascending (A→Z, least ready first); the rest start with the biggest / worst. */
+export const svcDefaultDir = (k: SvcSortKey): SortDir => (k === "name" || k === "ready" ? "asc" : "desc");
+
+/**
+ * Sorts services by a column, using the same numbers the row shows. Status uses rank (how bad, worst first when
+ * descending). Missing values (no version, no replicas, no pods) go last; ties: worst first, then name.
+ */
+export function sortServices(list: ServiceInfo[], k: SvcSortKey, dir: SortDir, rank: (s: ServiceInfo) => number, checkedAt: string | null): ServiceInfo[] {
+  const ref = checkedAt ? Date.parse(checkedAt) : Date.now();
+  const active = (s: ServiceInfo) => s.pods.filter((p) => p.status !== "evicted");
+  const value = (s: ServiceInfo): number | string | null => {
+    switch (k) {
+      case "name": return s.name;
+      case "status": return rank(s);
+      case "version": return s.version ? s.version.replace(/^v(?=\d)/i, "") : null; // "v1.2" and "1.2" alike
+      case "ready": return s.desired ? (s.ready ?? 0) / s.desired : null;
+      case "restarts": return active(s).length ? active(s).reduce((n, p) => n + p.restarts, 0) : null;
+      case "age": {
+        const newest = newestPod(active(s));
+        return newest?.created_at ? ref - Date.parse(newest.created_at) : null;
+      }
+    }
+  };
+  const sign = dir === "asc" ? 1 : -1;
+  return [...list].sort((a, b) => {
+    const va = value(a);
+    const vb = value(b);
+    if (va == null && vb != null) return 1;
+    if (vb == null && va != null) return -1;
+    if (va != null && vb != null && va !== vb) {
+      const c =
+        typeof va === "string"
+          ? va.localeCompare(vb as string, undefined, { numeric: true, sensitivity: "base" })
+          : va - (vb as number);
+      if (c) return sign * c;
+    }
+    return rank(b) - rank(a) || byName(a, b) || a.namespace.localeCompare(b.namespace);
+  });
+}
+
+/** A column header: click to sort by it, click again to turn the order around. */
+function SortTh({ k, label, sort, dir, onSort, className, title }: { k: SvcSortKey; label: string; sort: SvcSortKey; dir: SortDir; onSort: (k: SvcSortKey) => void; className?: string; title?: string }) {
+  const active = sort === k;
+  const Icon = !active ? ChevronsUpDown : dir === "asc" ? ChevronUp : ChevronDown;
+  return (
+    <th className={className} title={title} aria-sort={active ? (dir === "asc" ? "ascending" : "descending") : "none"}>
+      <button type="button" onClick={() => onSort(k)}>
+        {label}
+        <Icon size={13} className="sort-icon" aria-hidden />
+      </button>
+    </th>
+  );
+}
 
 /** Status word with its icon and colour (which always fit the word). */
 function WordBadge({ word, tone, title }: { word: string; tone: Status; title?: string }) {
@@ -93,7 +159,8 @@ function Containers({ pods, onPodClick }: { pods: PodInfo[]; onPodClick: (pod: P
  * the status in Kubernetes words (Running, Pending, CrashLoopBackOff...). Click a row to see its pods; click a
  * pod or a container square for its details.
  */
-export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, onAdvice, onPodClick, onlyProblems, checkedAt, deletePods }: Props) {
+export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, onAdvice, onPodClick, onPodLogs, onlyProblems, checkedAt, sort, dir, onSort, deletePods }: Props) {
+  const by = { sort, dir, onSort };
   const [open, setOpen] = useState<Set<string>>(new Set());
   const toggle = (id: string) =>
     setOpen((prev) => {
@@ -118,13 +185,13 @@ export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, 
         </colgroup>
         <thead>
           <tr>
-            <th>Service</th>
-            <th>Status</th>
-            <th>Version</th>
-            <th>Ready</th>
+            <SortTh k="name" label="Service" {...by} />
+            <SortTh k="status" label="Status" {...by} title="Problems first" />
+            <SortTh k="version" label="Version" {...by} />
+            <SortTh k="ready" label="Ready" {...by} />
             <th>Containers</th>
-            <th className="num">Restarts</th>
-            <th title="Age of its newest pod when the VM was last checked">Age</th>
+            <SortTh k="restarts" label="Restarts" className="num" {...by} />
+            <SortTh k="age" label="Age" {...by} title="Age of its newest pod when the VM was last checked" />
             <th>Notes</th>
           </tr>
         </thead>
@@ -239,6 +306,7 @@ export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, 
                           <col style={{ width: 90 }} />
                           <col style={{ width: 130 }} />
                           <col style={{ width: 110 }} />
+                          <col style={{ width: deletePods ? 92 : 56 }} />
                         </colgroup>
                         <thead>
                           <tr>
@@ -251,6 +319,7 @@ export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, 
                             <th>Restarts</th>
                             <th>Version</th>
                             <th title="How old the pod was when the VM was last checked">Age</th>
+                            <th aria-label="Actions" />
                           </tr>
                         </thead>
                         <tbody>
@@ -288,26 +357,59 @@ export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, 
                                 <td className="muted tabular" title={p.created_at ? `Created ${clockTime(p.created_at)}` : undefined}>
                                   {age(p.created_at, checkedAt)}
                                 </td>
+                                <td className="pod-actions">
+                                  <button
+                                    type="button"
+                                    className="btn ghost"
+                                    title={`Logs of ${p.name}`}
+                                    aria-label={`Logs of pod ${p.name}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation(); // not the row's click: that opens the pod's details
+                                      onPodLogs(p);
+                                    }}
+                                  >
+                                    <ScrollText size={15} aria-hidden />
+                                  </button>
+                                  {deletePods && (
+                                    <button
+                                      type="button"
+                                      className="btn ghost danger"
+                                      title={`Delete pod ${p.name}`}
+                                      aria-label={`Delete pod ${p.name}`}
+                                      disabled={deletePods.deleting !== null}
+                                      onClick={(e) => {
+                                        e.stopPropagation(); // not the row's click: that opens the pod's details
+                                        deletePods.onDeletePod(p);
+                                      }}
+                                    >
+                                      {deletePods.deleting === `pod:${p.namespace}/${p.name}` ? (
+                                        <Loader2 size={15} className="spin" aria-hidden />
+                                      ) : (
+                                        <Trash2 size={15} aria-hidden />
+                                      )}
+                                    </button>
+                                  )}
+                                </td>
                               </tr>
                             );
                           })}
                           {pods.length === 0 && (
                             <tr>
-                              <td colSpan={7} className="faint">
+                              <td colSpan={8} className="faint">
                                 <span className="pod-cell">{s.pods.length ? "No problem pods." : "No pods."}</span>
                               </td>
                             </tr>
                           )}
                           {hidden > 0 && pods.length > 0 && (
                             <tr>
-                              <td colSpan={7} className="faint small">
+                              <td colSpan={8} className="faint small">
                                 <span className="pod-cell">+{hidden} healthy pod(s) hidden</span>
                               </td>
                             </tr>
                           )}
                           {deletePods && s.pods.some((p) => finishedKind(p) !== null) && (
                             <tr className="svc-delete-row">
-                              <td colSpan={7}>
+                              <td colSpan={8}>
                                 <span className="pod-cell">
                                   <DeletePods
                                     pods={s.pods}

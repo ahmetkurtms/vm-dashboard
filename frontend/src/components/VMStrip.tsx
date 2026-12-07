@@ -1,10 +1,9 @@
-import { Ban, Check, X } from "lucide-react";
-import { age, bytes, cores, ver } from "../format";
+import { bytes, cores, ver } from "../format";
 import type { StatusWord } from "../format";
 import type { VMDetail } from "../types";
 import { Donut, type Slice } from "./Donut";
 import { MiniMeter } from "./Meter";
-import { StatusBadge, StatusIcon } from "./StatusBadge";
+import { StatusIcon } from "./StatusBadge";
 import { VersionDifferences } from "./VersionDifferences";
 
 interface Props {
@@ -12,15 +11,6 @@ interface Props {
   podSlices: Slice[];
   podStatus: StatusWord | null;
   onPodStatus: (w: StatusWord | null) => void;
-}
-
-/** "MemoryPressure" + ok -> "Memory OK"; not ok -> "Memory pressure". Avoids a ✓ next to the word "Pressure". */
-function conditionLabel(type: string, ok: boolean): string {
-  if (type === "Ready") return ok ? "Ready" : "Not ready";
-  if (type === "NetworkUnavailable") return ok ? "Network OK" : "Network unavailable";
-  const m = type.match(/^(.*)Pressure$/);
-  if (m) return ok ? `${m[1]} OK` : `${m[1]} pressure`;
-  return type;
 }
 
 /** Bytes as GiB with one decimal, the way OpenLens shows a node's ephemeral-storage (e.g. 63.8 GiB). */
@@ -36,23 +26,14 @@ function usedOf(used: string, total: string): string {
 }
 
 /**
- * Everything about the VM in one row, so the services list starts high on the page:
- * pods by status (click one to filter the services), node conditions, CPU, memory and version.
- * Less used facts (node name, roles, kubelet, OS, uptime) are in the tooltips.
+ * Everything about the VM in one row, so the services list starts high on the page: pods by status (click one to
+ * filter the services), its key versions (Software Version, Language Pack Version), CPU, memory and ephemeral
+ * storage. A node problem (NotReady, DiskPressure, Cordoned...) is in the VM's status at the top of the page.
  */
 export function VMStrip({ vm, podSlices, podStatus, onPodStatus }: Props) {
   const node = vm.node_info!;
   const total = podSlices.reduce((n, s) => n + s.value, 0);
   const counts = podSlices.filter((s) => s.value > 0 || s.key === podStatus);
-  const nodeFacts = [
-    node.name,
-    node.roles.length ? node.roles.join(", ") : "worker",
-    node.internal_ip,
-    `up ${age(node.created_at, vm.checked_at)}`,
-    node.kubelet_version && `kubelet ${node.kubelet_version}`,
-    node.os_image,
-    `${node.pod_count} pods on the node`,
-  ].filter(Boolean).join("\n");
   const cpu = usedOf(cores(node.cpu_usage_millicores), cores(node.cpu_capacity_millicores));
   const mem = usedOf(bytes(node.memory_usage_bytes), bytes(node.memory_capacity_bytes));
 
@@ -61,7 +42,15 @@ export function VMStrip({ vm, podSlices, podStatus, onPodStatus }: Props) {
       <div className="strip-item">
         <span className="strip-label">Pods</span>
         <div className="strip-row">
-          <Donut bare size={30} slices={podSlices} centerLabel="pods" unit={["pod", "pods"]} selected={podStatus} />
+          <Donut
+            bare
+            size={30}
+            slices={podSlices}
+            centerLabel="pods"
+            unit={["pod", "pods"]}
+            selected={podStatus}
+            onSelect={(k) => onPodStatus(k as StatusWord | null)}
+          />
           <strong className="strip-total">{total}</strong>
           {counts.map((s) => (
             <button
@@ -79,26 +68,25 @@ export function VMStrip({ vm, podSlices, podStatus, onPodStatus }: Props) {
         </div>
       </div>
 
-      <div className="strip-item">
-        <span className="strip-label">Node</span>
-        <div className="strip-row" title={nodeFacts}>
-          <StatusBadge status={node.status} size="sm" />
-          <ul className="conditions">
-            {node.conditions.map((c) => (
-              <li key={c.type} className={c.ok ? "cond ok" : "cond bad"} title={`${c.type}=${c.status}${c.message ? `: ${c.message}` : ""}`}>
-                {c.ok ? <Check size={13} strokeWidth={2.5} aria-hidden /> : <X size={13} strokeWidth={2.5} aria-hidden />}
-                {conditionLabel(c.type, c.ok)}
-              </li>
-            ))}
-            {node.unschedulable && (
-              <li className="cond warn" title="New pods are not scheduled on this node">
-                <Ban size={12} strokeWidth={2.5} aria-hidden /> Cordoned
-              </li>
+      {/* the versions the config names (key_versions), amber when most VMs run another one */}
+      {vm.key_versions.map((k) => (
+        <div className="strip-item" key={k.label}>
+          <span className="strip-label">{k.label}</span>
+          <div className="strip-row">
+            {k.found ? (
+              <span className={`version-tag big ${k.usual ? "drift" : ""}`} title={`${k.service}${k.usual ? `\nMost VMs run ${ver(k.usual)}` : ""}`}>
+                {ver(k.version)}
+              </span>
+            ) : (
+              <span className="faint" title={`${k.service} is not running on this VM`}>
+                not found
+              </span>
             )}
-          </ul>
-          <span className="strip-detail">up {age(node.created_at, vm.checked_at)}</span>
+          </div>
+          {/* under the version, so the strip stays one row wide */}
+          {k.usual && <span className="strip-drift-note">most VMs: {ver(k.usual)}</span>}
         </div>
-      </div>
+      ))}
 
       <div className="strip-item strip-meter">
         <span className="strip-label">CPU</span>
@@ -118,13 +106,6 @@ export function VMStrip({ vm, podSlices, podStatus, onPodStatus }: Props) {
         <span className="strip-label">Ephemeral storage</span>
         <div className="strip-row">
           <span className="strip-value">{gib(node.disk_capacity_bytes)}</span>
-        </div>
-      </div>
-
-      <div className="strip-item">
-        <span className="strip-label">Version</span>
-        <div className="strip-row">
-          <span className="version-tag">{ver(vm.main_version)}</span>
         </div>
       </div>
 

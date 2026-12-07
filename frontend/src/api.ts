@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { jobPending } from "./types";
-import type { AddKubeconfigResult, Change, DeletePodsResult, EditableSettings, FinishedKind, HistoryPoint, KubeconfigCheck, NavifyEdges, NavifyJob, Overview, SettingsView, VMDetail } from "./types";
+import type { AddKubeconfigResult, Change, DeletePodsResult, EditableSettings, FinishedKind, HistoryPoint, KubeconfigCheck, LogLines, NavifyEdges, NavifyJob, NavifyStatus, Overview, SettingsView, VMDetail } from "./types";
+
+/** A failed request: the backend's message, and its HTTP status (401 when Navify refused the token...). */
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init);
@@ -12,7 +19,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       /* not JSON */
     }
-    throw new Error(detail);
+    throw new ApiError(detail, res.status);
   }
   return res.json() as Promise<T>;
 }
@@ -25,6 +32,7 @@ const json = (body: unknown): RequestInit => ({
 
 export const api = {
   // Navify: list the edges (signs in first if needed), use a pasted token; edges are added by background jobs
+  navifyStatus: () => request<NavifyStatus>("/api/navify/status"),
   navifyEdges: () => request<NavifyEdges>("/api/navify/edges", json({})),
   navifyToken: (token: string | null) => request<{ pasted_token: boolean }>("/api/navify/token", json({ token })),
   navifyJobs: () => request<NavifyJob[]>("/api/navify/jobs"),
@@ -53,6 +61,31 @@ export const api = {
       `/api/clusters/${encodeURIComponent(clusterId)}/renew-kubeconfig`,
       json({}),
     ),
+  /** One pod (pod set) or every pod of the namespace on the VM, whatever its state: running ones too. */
+  deleteNamespacePods: (clusterId: string, node: string, namespace: string, pod: string | null = null) =>
+    request<DeletePodsResult>(
+      `/api/vms/${encodeURIComponent(clusterId)}/${encodeURIComponent(node)}/delete-namespace-pods`,
+      json({ namespace, pod }),
+    ),
+  /** A pod's log, as OpenLens' Logs tab reads it: the last `tail` lines of a container (previous: its run before the
+   * last restart), the whole log (all), or only the lines after the line timestamped `after`. */
+  podLogs: (
+    clusterId: string,
+    node: string,
+    namespace: string,
+    pod: string,
+    o: { container?: string | null; tail?: number; previous?: boolean; after?: string | null; all?: boolean },
+    signal?: AbortSignal,
+  ) => {
+    const q = new URLSearchParams();
+    if (o.container) q.set("container", o.container);
+    if (o.tail) q.set("tail_lines", String(o.tail));
+    if (o.previous) q.set("previous", "true");
+    if (o.after) q.set("after", o.after);
+    if (o.all) q.set("all", "true");
+    const at = [clusterId, node, "pods", namespace, pod].map(encodeURIComponent).join("/");
+    return request<LogLines>(`/api/vms/${at}/logs?${q}`, { signal });
+  },
   removeCluster: (clusterId: string) =>
     request<{ file: string; removed: string[] }>(`/api/clusters/${encodeURIComponent(clusterId)}`, { ...json({}), method: "DELETE" }),
   settings: () => request<SettingsView>("/api/settings"),
