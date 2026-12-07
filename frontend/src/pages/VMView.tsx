@@ -1,4 +1,4 @@
-import { Lightbulb, Search, Trash2, X } from "lucide-react";
+import { Lightbulb, RefreshCw, Search, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, usePolling } from "../api";
 import type { Slice } from "../components/Donut";
@@ -119,6 +119,41 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey,
     // keep history.state: it holds the page depth the Back button uses
     window.history.replaceState(window.history.state, "", `#/vm/${encodeURIComponent(clusterId)}/${encodeURIComponent(node)}`);
   }, [openPod, vm, clusterId, node]);
+
+  // Renewing the kubeconfig by hand: it runs in the backend (minutes), so look every few seconds while it runs, and
+  // refresh the page and the overview once it is done (the VM is checked again with the new kubeconfig by then).
+  const [renewAsked, setRenewAsked] = useState(false);
+  const [renewAskError, setRenewAskError] = useState<string | null>(null);
+  useEffect(() => {
+    setRenewAsked(false);
+    setRenewAskError(null);
+  }, [clusterId, node]);
+  const renewing = renewAsked || !!vm?.kubeconfig_renewing;
+  const wasRenewing = useRef(false);
+  useEffect(() => {
+    if (wasRenewing.current && !vm?.kubeconfig_renewing) {
+      changes.reload();
+      onChanged();
+    }
+    wasRenewing.current = !!vm?.kubeconfig_renewing;
+    if (!renewing) return;
+    const t = setInterval(() => detail.reload(), 5_000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [renewing, vm?.kubeconfig_renewing]);
+
+  async function renewKubeconfig() {
+    setRenewAsked(true);
+    setRenewAskError(null);
+    try {
+      await api.renewKubeconfig(clusterId);
+      await detail.reload();
+    } catch (e) {
+      setRenewAskError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setRenewAsked(false);
+    }
+  }
 
   const namespaces = useMemo(() => [...new Set(vm?.services.map((x) => x.namespace) ?? [])].sort(), [vm]);
   // "" = all namespaces. Until one is chosen: the default namespace if this VM has it, else all.
@@ -318,6 +353,18 @@ ${podFate(pod, owner)}`)) return;
               <Lightbulb size={15} aria-hidden /> What to do{vmRecs.length > 1 ? ` (${vmRecs.length})` : ""}
             </button>
           )}
+          {vm.kubeconfig_file && vm.kubeconfig_renewable && (
+            <button
+              type="button"
+              className="btn small-btn"
+              onClick={renewKubeconfig}
+              disabled={renewing}
+              title={`Get kubeconfigs/${vm.kubeconfig_file} from Navify again now, then check the VM with it`}
+            >
+              <RefreshCw size={15} className={renewing ? "spin" : undefined} aria-hidden />
+              {renewing ? "Renewing kubeconfig…" : "Renew kubeconfig"}
+            </button>
+          )}
           {vm.kubeconfig_file && (
             <button type="button" className="btn small-btn danger" onClick={remove} disabled={removing} title={`Delete kubeconfigs/${vm.kubeconfig_file} and stop checking this VM`}>
               <Trash2 size={15} aria-hidden /> {removing ? "Removing…" : "Remove VM"}
@@ -327,8 +374,27 @@ ${podFate(pod, owner)}`)) return;
       </section>
 
       {removeError && <div className="error-box">Could not remove the VM: {removeError}</div>}
+      {renewAskError && <div className="error-box">Could not renew the kubeconfig: {renewAskError}</div>}
+      {vm.kubeconfig_renew_result && !renewing && Date.now() - Date.parse(vm.kubeconfig_renew_result_at ?? "") < 3_600_000 && (
+        <div className="ok-box small">
+          {vm.kubeconfig_renew_result}
+          {vm.kubeconfig_renew_result_at && <span className="faint"> ({timeAgo(vm.kubeconfig_renew_result_at)})</span>}
+        </div>
+      )}
       {vm.kubeconfig_renew_error && !vm.kubeconfig_renewing && (
         <div className="note-box small">Could not renew the kubeconfig from Navify (tried again in a while): {vm.kubeconfig_renew_error}</div>
+      )}
+      {!vm.reachable && vm.kubeconfig_renewing && (
+        <div className="note-box small">
+          Getting a new kubeconfig from Navify, in case this one has expired. The VM is checked again as soon as it
+          arrives (this can take a few minutes).
+        </div>
+      )}
+      {!vm.reachable && !vm.kubeconfig_renewing && vm.kubeconfig_confirmed_at && (
+        <div className="note-box small">
+          The kubeconfig is not the problem: Navify confirmed it {timeAgo(vm.kubeconfig_confirmed_at)}. The VM itself
+          cannot be reached.
+        </div>
       )}
 
       {vm.error && (

@@ -155,13 +155,14 @@ def inspect_kubeconfig(content: str, known_contexts: set[str] | None = None, kub
     return check
 
 
-def _digest(text: str) -> str:
+def content_digest(text: str) -> str:
+    """A fingerprint of a kubeconfig's text (line endings and surrounding blank space aside)."""
     return hashlib.sha256(text.replace("\r\n", "\n").strip().encode("utf-8")).hexdigest()
 
 
 def same_content(a: str, b: str) -> bool:
     """True when two kubeconfigs are the same text (line endings and surrounding blank space aside)."""
-    return _digest(a) == _digest(b)
+    return content_digest(a) == content_digest(b)
 
 
 # ---- what a Navify kubeconfig says about itself
@@ -216,11 +217,11 @@ def navify_facts(content: str) -> NavifyFacts:
 def existing_file_with_content(kube_dir: Path, content: str) -> Optional[Path]:
     if not kube_dir.is_dir():
         return None
-    want = _digest(content)
+    want = content_digest(content)
     for f in kube_dir.iterdir():
         if f.is_file() and not f.name.startswith(".") and f.stat().st_size <= MAX_BYTES:
             try:
-                if _digest(f.read_text(encoding="utf-8")) == want:
+                if content_digest(f.read_text(encoding="utf-8")) == want:
                     return f
             except (OSError, UnicodeDecodeError):
                 continue

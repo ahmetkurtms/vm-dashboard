@@ -55,6 +55,12 @@ export const api = {
       `/api/vms/${encodeURIComponent(clusterId)}/${encodeURIComponent(node)}/delete-pods`,
       json({ service, kinds }),
     ),
+  /** Gets the VM's kubeconfig from Navify again, in the background: watch the VM's kubeconfig_renewing. */
+  renewKubeconfig: (clusterId: string) =>
+    request<{ file: string; started: boolean; renewing: boolean }>(
+      `/api/clusters/${encodeURIComponent(clusterId)}/renew-kubeconfig`,
+      json({}),
+    ),
   /** One pod (pod set) or every pod of the namespace on the VM, whatever its state: running ones too. */
   deleteNamespacePods: (clusterId: string, node: string, namespace: string, pod: string | null = null) =>
     request<DeletePodsResult>(

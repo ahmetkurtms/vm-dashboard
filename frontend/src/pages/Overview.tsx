@@ -61,6 +61,16 @@ function IssueChips({ vm, evictedLimit, critical, max = 4 }: { vm: VMSummary; ev
         <span className={`text-${vm.status} clamp`} style={{ fontWeight: 500 }} title={vm.error ?? vm.reason ?? ""}>
           {vm.reason}
         </span>
+        {!vm.reachable && vm.kubeconfig_renewing && (
+          <span className="faint small" title="The kubeconfig may have expired: the VM is checked again with the new one">
+            getting a new kubeconfig…
+          </span>
+        )}
+        {!vm.reachable && !vm.kubeconfig_renewing && vm.kubeconfig_confirmed_at && (
+          <span className="faint small" title={`Navify confirmed this VM's kubeconfig ${timeAgo(vm.kubeconfig_confirmed_at)}`}>
+            kubeconfig is fine
+          </span>
+        )}
       </span>
     );
   }

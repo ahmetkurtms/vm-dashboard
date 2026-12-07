@@ -214,6 +214,11 @@ export interface VMSummary {
   kubeconfig_expires_at: string | null; // when that kubeconfig stops working; the app renews it from Navify before
   kubeconfig_renewing: boolean;
   kubeconfig_renew_error: string | null; // the last renewal failed; it is tried again
+  // the VM is unreachable, yet Navify confirmed its kubeconfig at this time: the VM itself is unreachable
+  kubeconfig_confirmed_at: string | null;
+  kubeconfig_renewable: boolean; // it names its Navify edge, so it can be renewed by hand
+  kubeconfig_renew_result: string | null; // what the last renewal asked for by hand did (a failure: kubeconfig_renew_error)
+  kubeconfig_renew_result_at: string | null;
 }
 
 export type Severity = "critical" | "warning" | "info";
@@ -283,7 +288,8 @@ export interface Overview {
   critical_namespaces: string[]; // unhealthy services there make a VM Unhealthy; elsewhere only Warning (empty: everywhere)
   last_run_at: string | null;
   next_run_at: string | null;
-  running: boolean;
+  running: boolean; // a check of all VMs is running
+  checking: string[]; // clusters being checked now, by any check (ids): one just added, one just renewed...
   kubeconfig_sources: string[];
   recommendations_error: string | null;
   navify_token: NavifyTokenStatus | null; // null with demo data

@@ -83,6 +83,12 @@ class VMSummary(BaseModel):
     kubeconfig_expires_at: Optional[str] = None  # when the kubeconfig stops working (it is renewed before)
     kubeconfig_renewing: bool = False
     kubeconfig_renew_error: Optional[str] = None  # the last renewal failed; it is tried again
+    # the VM is unreachable, yet Navify confirmed its kubeconfig at this time (handed back the same, still valid one,
+    # or a new one): the VM itself is unreachable, not the kubeconfig
+    kubeconfig_confirmed_at: Optional[str] = None
+    kubeconfig_renewable: bool = False  # it names its Navify edge, so it can be renewed by hand
+    kubeconfig_renew_result: Optional[str] = None  # what the last renewal asked for by hand did (a failure: renew_error)
+    kubeconfig_renew_result_at: Optional[str] = None
 
 
 class VMDetail(VMSummary):

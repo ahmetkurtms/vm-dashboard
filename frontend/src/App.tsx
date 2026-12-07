@@ -109,7 +109,9 @@ export default function App() {
     }
   }
 
-  const busy = refreshing || o?.running;
+  // Check all VMs waits while all VMs are being checked; Check this VM only while this VM is being checked (a check
+  // of one VM, such as after a kubeconfig renewal, holds up no other).
+  const busy = refreshing || (clusterId ? !!o?.checking?.includes(clusterId) : o?.running);
   // the Navify token: expired (Navify refused it, or it says so), or expiring within a day if it says when
   const token = o?.navify_token;
   const tokenLeftMs = token?.expires_at ? Date.parse(token.expires_at) - now : NaN;
