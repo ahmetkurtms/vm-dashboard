@@ -1,8 +1,8 @@
-import { ArrowLeft, ChevronRight, CircleAlert, Clock, FlaskConical, Loader2, Plus, RefreshCw, Server, Settings } from "lucide-react";
+import { ArrowLeft, ChevronRight, CircleAlert, Clock, FlaskConical, KeyRound, Loader2, Plus, RefreshCw, Server, Settings } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, useNavifyJobs, usePolling } from "./api";
 import { Intro } from "./components/Intro";
-import { timeAgo, timeUntil } from "./format";
+import { timeAgo, timeLeft, timeUntil } from "./format";
 import { useTheme } from "./hooks";
 import { AddPage } from "./pages/AddPage";
 import { OverviewPage } from "./pages/Overview";
@@ -110,6 +110,17 @@ export default function App() {
   }
 
   const busy = refreshing || o?.running;
+  // the Navify token: expired (Navify refused it, or it says so), or expiring within a day if it says when
+  const token = o?.navify_token;
+  const tokenLeftMs = token?.expires_at ? Date.parse(token.expires_at) - now : NaN;
+  const tokenNote =
+    !token || onAdd || showWelcome // the Add VMs page shows it in its Connect card
+      ? null
+      : token.state === "expired"
+        ? "expired"
+        : token.state !== "none" && tokenLeftMs > 0 && tokenLeftMs < 24 * 3600_000
+          ? "soon"
+          : null;
 
   return (
     <div className="main">
@@ -177,6 +188,25 @@ export default function App() {
         )}
       </header>
 
+      {tokenNote && token && (
+        <div className={`token-banner is-${tokenNote}`} role={tokenNote === "expired" ? "alert" : "note"} title={token.message ?? undefined}>
+          <KeyRound size={15} aria-hidden />
+          {tokenNote === "expired" ? (
+            <span>
+              <strong>Navify token expired.</strong> Kubeconfigs from Navify cannot be renewed, and no VM can be added from it, until you
+              paste a new token.
+            </span>
+          ) : (
+            <span>
+              <strong>Navify token expires in {timeLeft(token.expires_at, now)}.</strong> Paste a new one before then to keep kubeconfigs
+              renewing.
+            </span>
+          )}
+          <a className="btn small-btn" href="#/add">
+            Paste a new token
+          </a>
+        </div>
+      )}
       {o?.demo && (
         <div className="demo-banner" role="note">
           <FlaskConical size={14} aria-hidden /> Demo data: a simulated fleet. Start without <code>--demo</code> to see your clusters.

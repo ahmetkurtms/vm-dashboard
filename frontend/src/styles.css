@@ -727,6 +727,17 @@ button.chip:hover { background: var(--surface-hover); }
 .add-jobs-head { display: flex; align-items: baseline; gap: 4px 12px; flex-wrap: wrap; }
 .add-jobs-head .btn.link { margin-left: auto; }
 .add-tip { text-align: center; margin: 0; }
+.add-step.expired .step-num { background: var(--unhealthy); color: #fff; }
+
+/* the Navify token expired (or expires within a day): on every page, under the top bar */
+.token-banner {
+  display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap;
+  padding: 8px 28px; font-size: 13px; border-bottom: 1px solid var(--hairline);
+}
+.token-banner.is-expired { color: var(--unhealthy-ink); background: color-mix(in srgb, var(--unhealthy) 10%, var(--surface)); }
+.token-banner.is-soon { color: var(--warning-ink); background: color-mix(in srgb, var(--warning) 10%, var(--surface)); }
+.token-banner strong { font-weight: 600; }
+.token-banner .btn { color: var(--ink); }
 
 /* ---------- the opening, once per tab: mark, name, a filling line, then a fade ---------- */
 .intro {

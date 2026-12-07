@@ -286,6 +286,7 @@ export interface Overview {
   running: boolean;
   kubeconfig_sources: string[];
   recommendations_error: string | null;
+  navify_token: NavifyTokenStatus | null; // null with demo data
   vms: VMSummary[];
 }
 
@@ -340,9 +341,18 @@ export interface NavifyEdges {
   pasted_token: boolean; // signed in with a pasted token rather than kubelogin
 }
 
-/** Whether a Navify token is in use (pasted on the Add VMs page; kept in the backend's memory only). */
+/** What the backend knows about the pasted Navify token (never the token itself). */
+export interface NavifyTokenStatus {
+  state: "none" | "unchecked" | "ok" | "expired"; // none: no token; expired: Navify refused it, or it says it expired
+  checked_at: string | null; // when Navify last answered a call made with it
+  expires_at: string | null; // when it stops working, if the token says so
+  message: string | null; // why it counts as expired
+}
+
+/** Whether a Navify token is in use (pasted on the Add VMs page, saved in the app's data/ folder). */
 export interface NavifyStatus {
   pasted_token: boolean;
+  token: NavifyTokenStatus;
   api_url: string;
   filters: string[]; // only edges whose name contains one of these are listed
   available: boolean; // false with demo data, or when the app does not listen on 127.0.0.1

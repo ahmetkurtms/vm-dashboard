@@ -1,8 +1,9 @@
-import { ArrowRight, Check, KeyRound, Loader2, LogIn, RefreshCw, RotateCcw, Search, Server } from "lucide-react";
+import { ArrowRight, Check, KeyRound, Loader2, LogIn, RefreshCw, RotateCcw, Search, Server, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, ApiError } from "../api";
 import { KubeconfigAdd } from "../components/KubeconfigAdd";
 import { StatusBadge, StatusIcon } from "../components/StatusBadge";
+import { clockTime, timeAgo, timeLeft } from "../format";
 import { jobPending } from "../types";
 import type { AddKubeconfigResult, NavifyEdge, NavifyEdges, NavifyJob, NavifyStatus } from "../types";
 
@@ -45,24 +46,41 @@ export function AddPage({ first, onDone, jobs, onJobs, onAdded }: Props) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const pendingIds = new Set(jobs.filter(jobPending).map((j) => j.id));
   const doneIds = new Set(jobs.filter((j) => j.state === "done").map((j) => j.id)); // added since the list was loaded
-  const connected = !!status?.pasted_token;
+  const tokenState = status?.token.state;
+  const expired = !!status?.pasted_token && tokenState === "expired"; // saved, but Navify no longer takes it
+  const connected = !!status?.pasted_token && !expired;
   const available = status?.available ?? false;
 
-  /** Lists the edges with the token in use. A refused token is dropped, so the page asks for a new one. */
-  async function load(): Promise<boolean> {
+  /** Asks the backend again what it knows about the token (accepted? when? expired?). */
+  async function refreshStatus() {
+    try {
+      setStatus(await api.navifyStatus());
+    } catch {
+      /* the page keeps what it showed */
+    }
+  }
+
+  /**
+   * Lists the edges with the token in use. A token just pasted that Navify refuses is dropped (likely a typo); a
+   * saved one that is refused now has expired: it stays, shown as Expired with a field for a new one.
+   */
+  async function load(justPasted = false): Promise<boolean> {
     setLoading(true);
     setListError(null);
     try {
       const d = await api.navifyEdges();
       setData(d);
       setSelected((prev) => new Set([...prev].filter((id) => d.edges.some((e) => e.id === id && !e.added))));
+      await refreshStatus(); // accepted: when it was checked
       return true;
     } catch (e) {
       if (refused(e)) {
-        await api.navifyToken(null).catch(() => undefined);
-        setStatus((s) => (s ? { ...s, pasted_token: false } : s));
         setData(null);
-        setConnectError(`Navify did not accept the token: ${message(e)}`);
+        if (justPasted) {
+          await api.navifyToken(null).catch(() => undefined);
+          setConnectError(`Navify did not accept the token: ${message(e)}`);
+        }
+        await refreshStatus();
       } else {
         setListError(message(e));
       }
@@ -72,7 +90,7 @@ export function AddPage({ first, onDone, jobs, onJobs, onAdded }: Props) {
     }
   }
 
-  // a token pasted earlier (the backend keeps it until it restarts): list the VMs straight away
+  // a token pasted earlier (the backend keeps it in data/, also across restarts): list the VMs straight away
   useEffect(() => {
     let cancelled = false;
     api
@@ -80,7 +98,7 @@ export function AddPage({ first, onDone, jobs, onJobs, onAdded }: Props) {
       .then((s) => {
         if (cancelled) return;
         setStatus(s);
-        if (s.pasted_token && s.available) load();
+        if (s.pasted_token && s.available && s.token.state !== "expired") load();
       })
       .catch((e) => !cancelled && setStatusError(message(e)));
     return () => {
@@ -94,10 +112,10 @@ export function AddPage({ first, onDone, jobs, onJobs, onAdded }: Props) {
     setConnecting(true);
     setConnectError(null);
     try {
-      const r = await api.navifyToken(token);
+      await api.navifyToken(token);
       setToken("");
-      setStatus((s) => (s ? { ...s, pasted_token: r.pasted_token } : s));
-      await load();
+      await refreshStatus();
+      await load(true);
     } catch (e) {
       setConnectError(message(e));
     } finally {
@@ -109,7 +127,7 @@ export function AddPage({ first, onDone, jobs, onJobs, onAdded }: Props) {
     setConnectError(null);
     try {
       await api.navifyToken(null);
-      setStatus((s) => (s ? { ...s, pasted_token: false } : s));
+      await refreshStatus();
       setData(null);
       setSelected(new Set());
     } catch (e) {
@@ -178,10 +196,10 @@ export function AddPage({ first, onDone, jobs, onJobs, onAdded }: Props) {
       )}
 
       {/* ---- 1. connect */}
-      <section className={`panel add-step ${connected ? "done" : ""}`} aria-labelledby="step-connect">
+      <section className={`panel add-step ${connected ? "done" : ""} ${expired ? "expired" : ""}`} aria-labelledby="step-connect">
         <header className="step-head">
           <span className="step-num" aria-hidden>
-            {connected ? <Check size={15} strokeWidth={3} /> : 1}
+            {connected ? <Check size={15} strokeWidth={3} /> : expired ? <TriangleAlert size={14} strokeWidth={2.5} /> : 1}
           </span>
           <div className="step-title">
             <h2 id="step-connect">Connect to Navify</h2>
@@ -192,13 +210,25 @@ export function AddPage({ first, onDone, jobs, onJobs, onAdded }: Props) {
               <StatusIcon status="healthy" size={14} /> Connected
             </span>
           )}
+          {expired && (
+            <span className="badge badge-md s-unhealthy">
+              <StatusIcon status="unhealthy" size={14} /> Token expired
+            </span>
+          )}
         </header>
 
         {connected ? (
           <div className="step-body connect-done">
             <span className="muted small">
-              <KeyRound size={14} aria-hidden /> Using an API token. It is kept in this app's memory only: paste it again after the app restarts.
+              <KeyRound size={14} aria-hidden /> Using an API token, saved on this computer: it is used again after the app restarts.
             </span>
+            {(status?.token.checked_at || status?.token.expires_at) && (
+              <span className="muted small" title={status?.token.expires_at ? `Expires ${clockTime(status.token.expires_at)}` : undefined}>
+                {status?.token.checked_at && `Checked ${timeAgo(status.token.checked_at)}`}
+                {status?.token.checked_at && status?.token.expires_at && " · "}
+                {status?.token.expires_at && `expires in ${timeLeft(status.token.expires_at)}`}
+              </span>
+            )}
             <button type="button" className="btn link small" onClick={disconnect}>
               Use another token
             </button>
@@ -211,6 +241,12 @@ export function AddPage({ first, onDone, jobs, onJobs, onAdded }: Props) {
               connect();
             }}
           >
+            {expired && (
+              <div className="error-box small" role="alert">
+                {status?.token.message ?? "Navify no longer accepts the saved token: it has probably expired."} Paste a new token below;
+                until then kubeconfigs cannot be renewed and VMs cannot be added from Navify.
+              </div>
+            )}
             <button type="button" className="btn signin-btn" disabled title="Signing in with your Navify account is coming. For now, use an API token.">
               <LogIn size={16} aria-hidden /> Sign in with Navify <span className="soon">Soon</span>
             </button>
@@ -218,7 +254,7 @@ export function AddPage({ first, onDone, jobs, onJobs, onAdded }: Props) {
               <span>or use an API token</span>
             </div>
             <label className="field">
-              <span>Navify API token</span>
+              <span>{expired ? "New Navify API token" : "Navify API token"}</span>
               <input
                 type="password"
                 value={token}
@@ -230,7 +266,7 @@ export function AddPage({ first, onDone, jobs, onJobs, onAdded }: Props) {
               />
             </label>
             <span className="faint small">
-              Create one in the Navify Control Plane Console: Tokens › Create Token. It is kept in this app's memory only, never saved to disk.
+              Create one in the Navify Control Plane Console: Tokens › Create Token. It is saved only on this computer, in the app's data/ folder, so you paste it once.
             </span>
             {connectError && <div className="error-box small">{connectError}</div>}
             <div>
@@ -265,7 +301,7 @@ export function AddPage({ first, onDone, jobs, onJobs, onAdded }: Props) {
                 <Search size={14} aria-hidden />
                 <input className="input" type="search" placeholder="Filter by name…" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Filter VMs" />
               </label>
-              <button type="button" className="btn ghost" onClick={load} disabled={loading} title="Load the list again" aria-label="Reload">
+              <button type="button" className="btn ghost" onClick={() => load()} disabled={loading} title="Load the list again" aria-label="Reload">
                 <RefreshCw size={16} className={loading ? "spin" : ""} aria-hidden />
               </button>
             </div>
@@ -274,14 +310,14 @@ export function AddPage({ first, onDone, jobs, onJobs, onAdded }: Props) {
 
         <div className="step-body">
           {!connected ? (
-            <p className="muted small">Connect to Navify first: its VMs are listed here.</p>
+            <p className="muted small">{expired ? "Paste a new token first: Navify's VMs are listed here." : "Connect to Navify first: its VMs are listed here."}</p>
           ) : !data ? (
             loading ? (
               <p className="muted small">
                 <Loader2 size={15} className="spin" aria-hidden /> Loading the VMs from Navify…
               </p>
             ) : (
-              <button type="button" className="btn" onClick={load}>
+              <button type="button" className="btn" onClick={() => load()}>
                 <RefreshCw size={15} aria-hidden /> Load the VMs
               </button>
             )

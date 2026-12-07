@@ -65,6 +65,11 @@ export function age(iso: string | null | undefined, at?: string | null): string 
   return two(Math.floor(m / 1440), "d", Math.floor((m % 1440) / 60), "h");
 }
 
+/** How long until `iso`, in the same two units as age(): "4h 58m", "2d 3h" (a token's expiry, not a countdown). */
+export function timeLeft(iso: string | null | undefined, now = Date.now()): string {
+  return iso ? age(new Date(now).toISOString(), iso) : "–";
+}
+
 export function clockTime(iso: string | null | undefined): string {
   if (!iso) return "–";
   const d = new Date(iso);
