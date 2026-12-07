@@ -265,7 +265,8 @@ button.chip:hover { background: var(--surface-hover); }
 .chart-card .legend { min-width: 240px; }
 .donut { position: relative; flex: none; }
 .donut svg { display: block; overflow: visible; }
-.donut-seg { fill: none; stroke: var(--c); transition: opacity 0.12s; }
+.donut-seg { fill: none; stroke: var(--c); transition: opacity 0.12s, stroke-width 0.12s; }
+.donut-seg.clickable { cursor: pointer; }
 .donut-seg.dim { opacity: 0.22; }
 .donut-track { fill: none; stroke: var(--track); }
 .donut-center { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; pointer-events: none; }
@@ -273,6 +274,7 @@ button.chip:hover { background: var(--surface-hover); }
 .donut-label { font-size: 13px; color: var(--ink-2); font-weight: 500; }
 .donut.big .donut-value { font-size: 28px; }
 .donut.big .donut-label { font-size: 14px; }
+.donut-label.focus { font-size: 12px; } /* a status name ("unreachable") is longer than "clusters" */
 .legend { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }
 .legend button {
   width: 100%; display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-radius: 9px;
@@ -285,7 +287,7 @@ button.chip:hover { background: var(--surface-hover); }
 .legend.row button { border: 1px solid var(--hairline); padding: 10px 14px; font-size: 14px; }
 .legend.row button[aria-pressed="true"] { border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
 .legend.row .legend-value { font-size: 16px; }
-.legend button:hover { background: var(--surface-hover); }
+.legend button:hover, .legend button.hot { background: var(--surface-hover); }
 .legend button[aria-pressed="true"] { background: var(--accent-soft); }
 .legend button:disabled { cursor: default; background: none; }
 .legend .legend-label { flex: 1; }

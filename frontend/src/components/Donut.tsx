@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { Status } from "../types";
 import { StatusIcon } from "./StatusBadge";
 
@@ -27,13 +28,15 @@ const C = 2 * Math.PI * R;
 const GAP = 2; // px of surface between slices
 
 /**
- * Status donut. The ring is a static picture; the legend beside it is the control:
- * every row has icon, label, count and share, and clicking a row toggles it as a filter.
+ * Status donut. Hover a slice (or a legend row) to see its number in the centre; click either to toggle it as a
+ * filter. The legend beside it has icon, label, count and share for every status.
  */
 export function Donut({ slices, centerLabel, unit, selected = null, onSelect, size = 132, hideZero = [], big = false, row = false, bare = false }: Props) {
+  const [hot, setHot] = useState<string | null>(null); // the slice under the mouse
   const stroke = bare ? 22 : STROKE; // a thicker ring stays readable when small
   const total = slices.reduce((n, s) => n + s.value, 0);
   const visible = slices.filter((s) => s.value > 0);
+  const focus = slices.find((s) => s.key === (hot ?? selected) && s.value > 0); // shown in the centre
 
   let offset = 0;
   const arcs = visible.map((s) => {
@@ -61,21 +64,26 @@ export function Donut({ slices, centerLabel, unit, selected = null, onSelect, si
             {arcs.map((a) => (
               <circle
                 key={a.key}
-                className={`donut-seg s-${a.status} ${selected && selected !== a.key ? "dim" : ""}`}
+                className={`donut-seg s-${a.status} ${onSelect ? "clickable" : ""} ${selected && selected !== a.key && hot !== a.key ? "dim" : ""}`}
                 cx={60}
                 cy={60}
                 r={R}
-                strokeWidth={stroke}
+                strokeWidth={hot === a.key ? stroke + 4 : stroke}
                 strokeDasharray={`${a.len} ${C - a.len}`}
                 strokeDashoffset={-a.offset}
-              />
+                onMouseEnter={() => setHot(a.key)}
+                onMouseLeave={() => setHot(null)}
+                onClick={onSelect ? () => toggle(a.key) : undefined}
+              >
+                <title>{`${a.label}: ${a.value} (${pct(a.value)}%)`}</title>
+              </circle>
             ))}
           </g>
         </svg>
         {!bare && (
           <div className="donut-center" aria-hidden>
-            <div className="donut-value">{total}</div>
-            <div className="donut-label">{centerLabel}</div>
+            <div className="donut-value">{focus ? focus.value : total}</div>
+            <div className={`donut-label ${focus ? "focus" : ""}`}>{focus ? focus.label.toLowerCase() : centerLabel}</div>
           </div>
         )}
     </div>
@@ -92,9 +100,11 @@ export function Donut({ slices, centerLabel, unit, selected = null, onSelect, si
             <li key={s.key}>
               <button
                 type="button"
-                className={s.value === 0 ? "zero" : ""}
+                className={`${s.value === 0 ? "zero" : ""} ${hot === s.key ? "hot" : ""}`}
                 aria-pressed={onSelect ? selected === s.key : undefined}
                 disabled={!onSelect || (s.value === 0 && selected !== s.key)}
+                onMouseEnter={() => s.value && setHot(s.key)}
+                onMouseLeave={() => setHot(null)}
                 onClick={() => toggle(s.key)}
                 title={onSelect ? (selected === s.key ? "Show all" : `Show only ${s.label.toLowerCase()}`) : undefined}
               >

@@ -61,7 +61,15 @@ export function VMStrip({ vm, podSlices, podStatus, onPodStatus }: Props) {
       <div className="strip-item">
         <span className="strip-label">Pods</span>
         <div className="strip-row">
-          <Donut bare size={30} slices={podSlices} centerLabel="pods" unit={["pod", "pods"]} selected={podStatus} />
+          <Donut
+            bare
+            size={30}
+            slices={podSlices}
+            centerLabel="pods"
+            unit={["pod", "pods"]}
+            selected={podStatus}
+            onSelect={(k) => onPodStatus(k as StatusWord | null)}
+          />
           <strong className="strip-total">{total}</strong>
           {counts.map((s) => (
             <button
