@@ -25,6 +25,11 @@ function conditionLabel(type: string, ok: boolean): string {
   return type;
 }
 
+/** Bytes as GiB with one decimal, the way OpenLens shows a node's ephemeral-storage (e.g. 63.8 GiB). */
+function gib(n: number | null | undefined): string {
+  return n == null ? "—" : `${(n / 2 ** 30).toFixed(1)} GiB`;
+}
+
 /** "45 GiB" of "48 GiB" -> "45 / 48 GiB"; different units stay spelled out ("512 MiB / 2.0 GiB"). */
 function usedOf(used: string, total: string): string {
   const [u, unitU] = used.split(" ");
@@ -110,6 +115,12 @@ export function VMStrip({ vm, podSlices, podStatus, onPodStatus }: Props) {
         <div className="strip-row">
           {vm.metrics_available ? <MiniMeter label="Memory" percent={node.memory_percent} /> : <span className="faint small">no metrics</span>}
           <span className="strip-detail">{vm.metrics_available ? mem : bytes(node.memory_capacity_bytes)}</span>
+        </div>
+      </div>
+      <div className="strip-item">
+        <span className="strip-label">Ephemeral storage</span>
+        <div className="strip-row">
+          <span className="strip-value">{gib(node.disk_capacity_bytes)}</span>
         </div>
       </div>
 
