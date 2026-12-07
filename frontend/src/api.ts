@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { jobPending } from "./types";
-import type { AddKubeconfigResult, Change, DeletePodsResult, EditableSettings, FinishedKind, HistoryPoint, KubeconfigCheck, LogLines, NavifyEdges, NavifyJob, Overview, SettingsView, VMDetail } from "./types";
+import type { AddKubeconfigResult, Change, DeletePodsResult, EditableSettings, FinishedKind, HistoryPoint, KubeconfigCheck, LogLines, NavifyEdges, NavifyJob, NavifyStatus, Overview, SettingsView, VMDetail } from "./types";
+
+/** A failed request: the backend's message, and its HTTP status (401 when Navify refused the token...). */
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init);
@@ -12,7 +19,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       /* not JSON */
     }
-    throw new Error(detail);
+    throw new ApiError(detail, res.status);
   }
   return res.json() as Promise<T>;
 }
@@ -25,6 +32,7 @@ const json = (body: unknown): RequestInit => ({
 
 export const api = {
   // Navify: list the edges (signs in first if needed), use a pasted token; edges are added by background jobs
+  navifyStatus: () => request<NavifyStatus>("/api/navify/status"),
   navifyEdges: () => request<NavifyEdges>("/api/navify/edges", json({})),
   navifyToken: (token: string | null) => request<{ pasted_token: boolean }>("/api/navify/token", json({ token })),
   navifyJobs: () => request<NavifyJob[]>("/api/navify/jobs"),

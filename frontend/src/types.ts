@@ -340,6 +340,14 @@ export interface NavifyEdges {
   pasted_token: boolean; // signed in with a pasted token rather than kubelogin
 }
 
+/** Whether a Navify token is in use (pasted on the Add VMs page; kept in the backend's memory only). */
+export interface NavifyStatus {
+  pasted_token: boolean;
+  api_url: string;
+  filters: string[]; // only edges whose name contains one of these are listed
+  available: boolean; // false with demo data, or when the app does not listen on 127.0.0.1
+}
+
 /** An edge being added from Navify in the background (the backend keeps going when the dialog or page closes). */
 export interface NavifyJob {
   id: string; // the edge id

@@ -1,9 +1,10 @@
 import { ArrowLeft, ChevronRight, CircleAlert, Clock, FlaskConical, Loader2, Plus, RefreshCw, Server, Settings } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, useNavifyJobs, usePolling } from "./api";
-import { AddVMDialog } from "./components/AddVMDialog";
+import { Intro } from "./components/Intro";
 import { timeAgo, timeUntil } from "./format";
 import { useTheme } from "./hooks";
+import { AddPage } from "./pages/AddPage";
 import { OverviewPage } from "./pages/Overview";
 import { SettingsPage } from "./pages/Settings";
 import { VMView } from "./pages/VMView";
@@ -62,7 +63,6 @@ export default function App() {
   const [refreshing, setRefreshing] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const [refreshError, setRefreshError] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
   // Navify downloads run in the backend: the overview picks up each VM as its job moves on
   const navify = useNavifyJobs(!!overview.data && !overview.data.demo, () => overview.reload());
   const navifyPending = navify.jobs.filter(jobPending).length;
@@ -74,10 +74,26 @@ export default function App() {
   const node = match ? decodeURIComponent(match[2]) : null;
   const podParam = match?.[3] ? decodeURIComponent(match[3]) : null;
   const onSettings = hash === "#/settings";
+  const onAdd = hash === "#/add";
   const o = overview.data;
   const activeKey = clusterId && node ? `${clusterId}/${node}` : null;
   const activeVM = o?.vms.find((v) => v.key === activeKey);
-  const crumb = activeKey ? activeVM?.name ?? node : onSettings ? "Settings" : null;
+  // No VM yet (and not demo data): the home page is the Add VMs page, greeting. It stays while VMs come in, so
+  // the progress of the ones still downloading does not vanish, until "Go to the dashboard" or another page.
+  const firstRun = !!o && !o.demo && o.vms.length === 0;
+  const onHome = !onSettings && !onAdd && !clusterId;
+  const [welcome, setWelcome] = useState(false);
+  useEffect(() => {
+    if (firstRun && onHome) setWelcome(true);
+    if (!onHome) setWelcome(false);
+  }, [firstRun, onHome]);
+  const showWelcome = onHome && (firstRun || welcome);
+  const crumb = activeKey ? activeVM?.name ?? node : onSettings ? "Settings" : onAdd ? "Add VMs" : null;
+  const openAdd = () => (window.location.hash = "#/add");
+  const reloadAll = () => {
+    overview.reload();
+    setRefreshKey((k) => k + 1);
+  };
 
   async function refresh() {
     setRefreshing(true);
@@ -97,6 +113,7 @@ export default function App() {
 
   return (
     <div className="main">
+      <Intro />
       <header className="topbar">
         {crumb && (
           <button type="button" className="btn back-btn" onClick={goBack} title="Back to the previous page">
@@ -117,41 +134,47 @@ export default function App() {
             </span>
           </h1>
         )}
-        {o && (
+        {o && !showWelcome && (
           <span className="check-info" title={o.last_run_at ?? ""}>
             <Clock size={15} aria-hidden />
             {o.running ? "Checking now…" : `Checked ${timeAgo(o.last_run_at, now)} · next in ${timeUntil(o.next_run_at, now)}`}
           </span>
         )}
-        <div className="topbar-actions">
-          {(navifyPending > 0 || navifyFailed > 0) && (
-            <button
-              className={`btn ${navifyPending ? "" : "text-unhealthy"}`}
-              onClick={() => setAdding(true)}
-              title="VMs being added from Navify in the background: show their progress"
-            >
-              {navifyPending ? <Loader2 size={15} className="spin" aria-hidden /> : <CircleAlert size={15} aria-hidden />}
-              {navifyPending ? `Adding ${navifyPending} VM${navifyPending > 1 ? "s" : ""}…` : `${navifyFailed} not added`}
-            </button>
-          )}
-          <a className={`btn ${onSettings ? "active" : ""}`} href="#/settings" title="Settings" aria-current={onSettings ? "page" : undefined}>
-            <Settings size={16} aria-hidden /> Settings
-          </a>
-          <button
-            className="btn"
-            onClick={() => setAdding(true)}
-            disabled={!o || o.demo}
-            title={o?.demo ? "Not available with demo data" : "Add VMs from a kubeconfig file or pasted text"}
-          >
-            <Plus size={16} aria-hidden /> Add VM
-          </button>
-          {!onSettings && (
-            <button className="btn primary" onClick={refresh} disabled={!!busy}>
-              <RefreshCw size={15} className={busy ? "spin" : undefined} aria-hidden />
-              {busy ? "Checking…" : clusterId ? "Check this VM" : "Check all VMs"}
-            </button>
-          )}
-        </div>
+        {/* the welcome page is the landing page: nothing to set or check yet, and adding VMs is the page itself */}
+        {!showWelcome && (
+          <div className="topbar-actions">
+            {/* on the Add VMs page the progress and the adding are on the page itself */}
+            {!onAdd && (navifyPending > 0 || navifyFailed > 0) && (
+              <button
+                className={`btn ${navifyPending ? "" : "text-unhealthy"}`}
+                onClick={openAdd}
+                title="VMs being added from Navify in the background: show their progress"
+              >
+                {navifyPending ? <Loader2 size={15} className="spin" aria-hidden /> : <CircleAlert size={15} aria-hidden />}
+                {navifyPending ? `Adding ${navifyPending} VM${navifyPending > 1 ? "s" : ""}…` : `${navifyFailed} not added`}
+              </button>
+            )}
+            <a className={`btn ${onSettings ? "active" : ""}`} href="#/settings" title="Settings" aria-current={onSettings ? "page" : undefined}>
+              <Settings size={16} aria-hidden /> Settings
+            </a>
+            {!onAdd && (
+              <button
+                className="btn"
+                onClick={openAdd}
+                disabled={!o || o.demo}
+                title={o?.demo ? "Not available with demo data" : "Add VMs from Navify or from a kubeconfig"}
+              >
+                <Plus size={16} aria-hidden /> Add VM
+              </button>
+            )}
+            {!onSettings && !onAdd && (
+              <button className="btn primary" onClick={refresh} disabled={!!busy}>
+                <RefreshCw size={15} className={busy ? "spin" : undefined} aria-hidden />
+                {busy ? "Checking…" : clusterId ? "Check this VM" : "Check all VMs"}
+              </button>
+            )}
+          </div>
+        )}
       </header>
 
       {o?.demo && (
@@ -163,13 +186,14 @@ export default function App() {
         {overview.error && <div className="error-box">Cannot reach the dashboard backend: {overview.error}</div>}
         {refreshError && <div className="error-box">Check failed: {refreshError}</div>}
         {onSettings ? (
-          <SettingsPage
-            theme={theme}
-            setTheme={setTheme}
-            onSaved={() => {
-              overview.reload();
-              setRefreshKey((k) => k + 1);
-            }}
+          <SettingsPage theme={theme} setTheme={setTheme} onSaved={reloadAll} />
+        ) : onAdd || showWelcome ? (
+          <AddPage
+            first={showWelcome}
+            onDone={showWelcome && !firstRun ? () => setWelcome(false) : undefined}
+            jobs={navify.jobs}
+            onJobs={navify.show}
+            onAdded={reloadAll}
           />
         ) : clusterId && node ? (
           <VMView
@@ -187,28 +211,9 @@ export default function App() {
             }}
           />
         ) : (
-          <OverviewPage
-            overview={o}
-            onAddVM={() => setAdding(true)}
-            onRemoved={() => {
-              overview.reload();
-              setRefreshKey((k) => k + 1);
-            }}
-            key={refreshKey}
-          />
+          <OverviewPage overview={o} onAddVM={openAdd} onRemoved={reloadAll} key={refreshKey} />
         )}
       </main>
-      {adding && (
-        <AddVMDialog
-          onClose={() => setAdding(false)}
-          navifyJobs={navify.jobs}
-          onNavifyJobs={navify.show}
-          onAdded={() => {
-            overview.reload();
-            setRefreshKey((k) => k + 1);
-          }}
-        />
-      )}
     </div>
   );
 }
