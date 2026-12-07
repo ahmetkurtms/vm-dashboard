@@ -187,7 +187,15 @@ export default function App() {
             }}
           />
         ) : (
-          <OverviewPage overview={o} onAddVM={() => setAdding(true)} key={refreshKey} />
+          <OverviewPage
+            overview={o}
+            onAddVM={() => setAdding(true)}
+            onRemoved={() => {
+              overview.reload();
+              setRefreshKey((k) => k + 1);
+            }}
+            key={refreshKey}
+          />
         )}
       </main>
       {adding && (

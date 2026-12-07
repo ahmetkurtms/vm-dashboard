@@ -1,9 +1,8 @@
-import { Container, Lightbulb, Rows3, Search, Trash2, X } from "lucide-react";
+import { Lightbulb, Search, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, usePolling } from "../api";
 import type { Slice } from "../components/Donut";
 import { countFinished, DeletePods, finishedText, validKinds } from "../components/DeletePods";
-import { ImagesTable } from "../components/ImagesTable";
 import { ChangesList, EventFilter, eventNamespace, NO_NAMESPACE, EventsList, EventTypeFilter, isEventType, matchesEventType, type EventType } from "../components/Lists";
 import { PodDrawer } from "../components/PodDrawer";
 import { adviceForPod, flatten, podForAdvice, vmAdvice, VMAdviceDrawer } from "../components/Recommendations";
@@ -68,8 +67,6 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey,
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<SortMode>("problems");
   const [podStatus, setPodStatus] = useState<StatusWord | null>(null);
-  const [storedView, setView] = usePersistent<"list" | "images">("serviceView", "list");
-  const view = storedView === "images" ? "images" : "list"; // "cards" saved by older versions falls back to the list
   const [selected, setSelected] = useState<PodInfo | null>(null);
   const [vmAdviceOpen, setVmAdviceOpen] = useState(false);
   const [eventFilter, setEventFilter] = useState(""); // "" = all, else one namespace (eventNamespace)
@@ -351,14 +348,6 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey,
                 <option value="problems">Sort: problems first</option>
                 <option value="name">Sort: name</option>
               </select>
-              <div className="segmented" role="group" aria-label="Layout">
-                <button type="button" aria-pressed={view === "list"} onClick={() => setView("list")} title="List">
-                  <Rows3 size={15} aria-hidden /> List
-                </button>
-                <button type="button" aria-pressed={view === "images"} onClick={() => setView("images")} title="Images: what each service runs and pulled">
-                  <Container size={15} aria-hidden /> Images
-                </button>
-              </div>
             </div>
           </div>
           {deleteNote && (
@@ -369,7 +358,7 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey,
               </button>
             </div>
           )}
-          {services.length > 0 && view === "list" && (
+          {services.length > 0 && (
             <ServiceList
               deletePods={vm.can_delete_evicted ? { kinds: deleteKinds, onKinds: setDeleteKinds, onDelete: deletePods, deleting } : undefined}
               services={services}
@@ -382,16 +371,11 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey,
               checkedAt={vm.checked_at}
             />
           )}
-          {services.length > 0 && view === "images" && (
-            <ImagesTable services={services} fleetVersions={vm.fleet_versions} fleetDigests={vm.fleet_digests} onPodClick={setSelected} />
-          )}
           {services.length === 0 && (
             <div className="panel empty-inline">{onlyProblems ? "No problems in any service." : "No services match."}</div>
           )}
           <div className="small faint">
-            {view === "images"
-              ? "Whether each service pulled its image, and whether other VMs on the same version run the same build. Hover a row for the image and digest; click it to open one of its pods."
-              : "Click a service to see its pods, or a pod square for its details. A dashed outline marks an evicted pod; an amber version differs from most VMs."}
+            Click a service to see its pods, or a pod square for its details. A dashed outline marks an evicted pod; an amber version differs from most VMs.
           </div>
         </section>
       )}

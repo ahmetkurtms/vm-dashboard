@@ -102,6 +102,7 @@ export interface NodeInfo {
   conditions: NodeCondition[];
   cpu_capacity_millicores: number | null;
   memory_capacity_bytes: number | null;
+  disk_capacity_bytes?: number | null; // ephemeral-storage capacity (the kubelet's disk); missing in older checks
   cpu_usage_millicores: number | null;
   memory_usage_bytes: number | null;
   cpu_percent: number | null;

@@ -204,6 +204,13 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .btn.link:hover { text-decoration: underline; background: none; }
 .small-btn { padding: 5px 12px; font-size: 13px; }
 .btn.danger { color: var(--unhealthy-ink); }
+/* home page: row numbers, checkboxes, and the bar that appears when clusters are selected */
+.vm-table .row-num { text-align: right; padding-right: 6px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.vm-table .select-cell { padding-left: 6px; padding-right: 6px; text-align: center; cursor: default; }
+.vm-table .select-cell input { width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; vertical-align: middle; }
+.vm-table .select-cell input:disabled { cursor: not-allowed; opacity: 0.4; }
+.vm-table tbody tr.picked td { background: var(--accent-soft); }
+.selection-bar { display: inline-flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 500; }
 .btn.danger:hover { background: color-mix(in srgb, var(--unhealthy) 10%, var(--surface)); border-color: color-mix(in srgb, var(--unhealthy) 45%, transparent); }
 .spin { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -451,6 +458,7 @@ button.chip:hover { background: var(--surface-hover); }
 .drift-vms { color: var(--ink-2); }
 .drift-groups li.here .drift-vms strong { color: var(--ink); }
 .strip-detail { font-size: 13px; color: var(--ink-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.strip-value { font-size: 14px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .strip-meter .mini-meter { flex: 1; }
 .strip-meter .mini-meter .bar { max-width: none; }
 .strip-row .conditions { gap: 4px 14px; }
@@ -485,7 +493,7 @@ button.chip:hover { background: var(--surface-hover); }
 .svc-row .chev { color: var(--ink-3); transition: transform 0.12s; flex: none; }
 .svc-row.open .chev { transform: rotate(90deg); }
 .svc-name { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.svc-name strong { font-weight: 600; font-size: 14px; }
+.svc-name strong { font-weight: 700; font-size: 14px; } /* the bold the Images tab had */
 .svc-sub { font-size: 13px; font-weight: 400; color: var(--ink-3); }
 .svc-table .small { font-size: 13px; }
 /* containers: one square each, grouped by pod (like OpenLens) */
@@ -574,7 +582,6 @@ button.chip:hover { background: var(--surface-hover); }
 
 /* ---------- images (pull status, digests) ---------- */
 .image-status { display: inline-flex; align-items: center; gap: 6px; }
-.images-table td { vertical-align: middle; }
 .image-facts { padding: 10px 0; border-bottom: 1px solid var(--hairline); }
 .image-facts:last-of-type { border-bottom: none; }
 
@@ -582,6 +589,8 @@ button.chip:hover { background: var(--surface-hover); }
 .sev-critical { --sev: var(--unhealthy); --sev-ink: var(--unhealthy-ink); }
 .sev-warning { --sev: var(--warning); --sev-ink: var(--warning-ink); }
 .sev-info { --sev: var(--accent); --sev-ink: var(--accent-ink); }
+/* home page Suggestions column: a bulb and the number of suggestions, in the colour of the most serious one */
+.suggestion { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; color: var(--sev-ink, var(--ink-2)); font-variant-numeric: tabular-nums; }
 .sev-icon { color: var(--sev); flex: none; }
 
 /* "What to do" in a side panel (pod, or the VM itself) */

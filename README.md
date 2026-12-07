@@ -5,13 +5,14 @@ Kubernetes desktop client. It reads ordinary kubeconfig files and runs a read-on
 15 minutes. The one thing it can change on a cluster is deleting finished pods (evicted, succeeded or failed), when you
 ask it to.
 
-- **Main page:** VM health in one strip (click a status to filter), then every VM in a sortable table:
+- **Main page:** cluster health in one strip (click a status to filter), then every cluster in a sortable table:
   status, CPU/memory, its **Software Version** and **Language Pack Version** (the same `key_versions` as the VM
-  page), services, pods and its issues (unhealthy/degraded services, **evicted** pods, node pressure). Services
-  on a different version from most other VMs are not listed as issues and don't put a VM under *Needs
-  attention*, since that is often intended: the VM page lists them (folded away), with which VMs run which
-  version. When there is no majority (for example 2 VMs on 2 versions) nothing is listed, since no VM is the
-  odd one out. The app follows the system light/dark theme or one you pick.
+  page), services, pods, its issues in short (*Disk pressure*, *Unhealthy services*, *Other unhealthy
+  services*, *Evicted pods*; the details are on its page) and, in a column of their own, its **suggestions**
+  (💡 and how many). Services on a different version from most other VMs are not listed as issues and don't
+  put a VM under *Needs attention*, since that is often intended: the VM page lists them (folded away), with
+  which VMs run which version. When there is no majority (for example 2 VMs on 2 versions) nothing is listed,
+  since no VM is the odd one out. The app follows the system light/dark theme or one you pick.
 - **Workloads without pods:** a workload that has no pods at all is not listed, not counted among the VM's
   services and does not affect the VM's status (OpenLens shows no pod for it either). That covers workloads
   scaled to 0 (`kubectl scale --replicas=0`), DaemonSets that fit no node, CronJobs with no runs left, and
@@ -41,9 +42,8 @@ ask it to.
     something broke, such as BackOff, Failed, FailedScheduling, OOMKilling, Evicted or NodeNotReady) or all;
     another by namespace, listing every namespace of the cluster.
   - **Recent changes** (for example "pod X evicted at 14:15"). Click a change to open that pod's details.
-  - Each service shows whether the VM **pulled the image** and the digest it pulled. The **Images** view
-    (next to List) shows, one short row per service, its version, pull status and whether other VMs pulled the
-    same build; hover a row for its image and digest, click it for the pod's details.
+  - Each service shows whether the VM **pulled the image** and the digest it pulled (in its Notes when a pull
+    failed or the build differs from most VMs); click a pod for its image, digest and pull status.
   - Click a pod for details: its version, image, pulled digest, pull status and policy, reason, message,
     containers, restarts, **QoS class**, its **conditions** (PodScheduled, Initialized, ContainersReady,
     Ready) and **its own events**.
@@ -55,6 +55,9 @@ ask it to.
   `extra_path` are shown but can only be changed in the file, because they decide which login programs run.
 - **Add VM:** pick VMs from Navify's list of edge clusters, or upload or paste a kubeconfig.
 - **Remove VM:** on a VM's page, **Remove VM** deletes its kubeconfig from `kubeconfigs/` and its history.
+  On the main page, tick one or more clusters (the rows are numbered) and press **Remove**; the confirmation
+  names every cluster that goes, including others from the same kubeconfig file. Clusters from a kubeconfig
+  listed in `config.yaml` cannot be ticked: remove them there.
   Kubeconfigs from `~/.kube/config` or listed in `config.yaml` are never deleted by the app.
 - **Delete finished pods:** as in OpenLens, a VM page can delete pods that have stopped for good, in bulk.
   There are three kinds: **Evicted** (the node evicted them), **Succeeded** (they ran to the end, such as a
@@ -292,9 +295,9 @@ service elsewhere as an amber "other svc unhealthy" chip. Choose the namespaces 
     as "different build". As with versions, a tie (no clear majority) flags nothing. The VM's status stays
     the same.
 
-  The VM page's **Images** view lists all of this in one table.
 - **CPU/memory usage** needs metrics-server in the cluster. Without it the VM page says "no metrics"
-  and everything else still works.
+  and everything else still works. Next to Memory, the VM page shows the node's **ephemeral storage**
+  (its `ephemeral-storage` capacity, as OpenLens shows it).
 
 ## Recommendations
 
@@ -302,8 +305,8 @@ Each problem the app finds gets a suggestion: why it happens and what to do, wit
 The advice is in the side panel that opens when you click a pod, under **What to do**, collapsed until you click
 an item. A service with advice has a **What to do** link (in the List view) that opens the panel of
 a pod the advice is about. Advice about the VM itself (unreachable, node pressure, high CPU/memory, cordoned) is
-behind the **What to do** button under the VM's status. On the main page, a 💡 chip in a VM's Issues shows how
-many suggestions it has.
+behind the **What to do** button under the VM's status. On the main page, the **Suggestions** column shows how
+many suggestions each cluster has.
 
 **Root causes come first.** For example, DiskPressure evicts pods and blocks new ones from being scheduled, so
 an evicted pod's panel shows DiskPressure first (marked "Root cause"), then the advice about the pod itself.
