@@ -74,4 +74,4 @@ navify_timeout_seconds: 600
 # does not counts as expiring kubeconfig_lifetime_hours after it was saved. Renewing starts
 # kubeconfig_renew_early_minutes before that; a new kubeconfig replaces the file only if it differs and lasts longer.
 kubeconfig_lifetime_hours: 16
-kubeconfig_renew_early_minutes: 30
+kubeconfig_renew_early_minutes: 0

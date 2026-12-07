@@ -49,11 +49,11 @@ class Settings(BaseModel):
     navify_name_filters: list[str] = Field(default_factory=lambda: ["ch-vm-", "tr-ist-"])
     # Navify builds a kubeconfig on request, which takes a while.
     navify_timeout_seconds: float = Field(600, gt=0)
-    # Navify kubeconfigs stop working this long after they were fetched. The app renews every kubeconfig in its
-    # kubeconfigs/ folder from Navify (by the VM's edge id) once it is this old: at start-up and while it runs.
+    # How long a kubeconfig works when it does not say when it expires (Navify's do). The app renews every kubeconfig
+    # in its kubeconfigs/ folder from Navify (by the edge id in it) when it expires: at start-up and while it runs.
     kubeconfig_lifetime_hours: float = Field(16, gt=0)
-    # Renew this long before the lifetime is up, so the VM never shows an expired kubeconfig (0: right at the end).
-    kubeconfig_renew_early_minutes: float = Field(30, ge=0)
+    # Start renewing this long before a kubeconfig expires (0: once it has expired).
+    kubeconfig_renew_early_minutes: float = Field(0, ge=0)
     # The namespace the VM page's service list shows first (the project's). VMs without it show all namespaces.
     default_namespace: str = "team-autocu"
     # Versions shown at the top of each VM page: label -> name of the service whose version it is.

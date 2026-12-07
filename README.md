@@ -173,8 +173,8 @@ pasted or dropped into `kubeconfigs/` by hand. It also records when each one was
 (`kubeconfig_lifetime_hours`) after it was saved.
 
 When the app starts, and then every 5 minutes while it runs, it checks each kubeconfig. One that is due is
-downloaded again from Navify with its edge id. By default that happens 30 minutes before it expires
-(`kubeconfig_renew_early_minutes`). The new kubeconfig is compared with the current one: until the old one
+downloaded again from Navify with its edge id. By default that happens once it has expired; set
+`kubeconfig_renew_early_minutes` to start earlier. The new kubeconfig is compared with the current one: until the old one
 expires, Navify may hand back the same kubeconfig. Only a different kubeconfig that expires later replaces the
 file, and that VM is then checked again. Otherwise the file is left alone and the app asks again 5 minutes
 later.
@@ -231,7 +231,7 @@ Copy `config.example.yaml` to `config.yaml`. Every setting is optional.
 | `navify_name_filters` | `ch-vm-`, `tr-ist-` | Only Navify edges whose name contains one of these are listed |
 | `navify_timeout_seconds` | 600 | How long to wait for Navify to build one kubeconfig |
 | `kubeconfig_lifetime_hours` | 16 | How long a kubeconfig in `kubeconfigs/` works when it does not say when it expires (Navify's do) |
-| `kubeconfig_renew_early_minutes` | 30 | Start renewing from Navify this long before a kubeconfig expires (0: when it expires) |
+| `kubeconfig_renew_early_minutes` | 0 | Start renewing from Navify this long before a kubeconfig expires (0: when it expires) |
 | `recommendations_file` | `recommendations.yaml` | The advice shown under What to do |
 | `default_namespace` | `team-autocu` | The namespace the VM page's service list starts on. A VM without it starts on all namespaces |
 | `key_versions` | Software Version: `automation-system-management`, Language Pack Version: `static-content-server` | Versions shown at the top of each VM page: a label and the service (by name) whose version it is. Flagged in amber when most VMs run another version |
