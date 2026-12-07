@@ -6,7 +6,7 @@ import { countFinished, DeletePods, finishedText, validKinds } from "../componen
 import { ChangesList, EventFilter, eventNamespace, NO_NAMESPACE, EventsList, EventTypeFilter, isEventType, matchesEventType, type EventType } from "../components/Lists";
 import { PodDrawer } from "../components/PodDrawer";
 import { adviceForPod, flatten, podForAdvice, vmAdvice, VMAdviceDrawer } from "../components/Recommendations";
-import { ServiceList } from "../components/ServiceList";
+import { ServiceList, sortServices, SVC_SORT_KEYS, svcDefaultDir, type SortDir, type SvcSortKey } from "../components/ServiceList";
 import { StatusBadge } from "../components/StatusBadge";
 import { VMStrip } from "../components/VMStrip";
 import { usePersistent } from "../hooks";
@@ -23,8 +23,6 @@ interface Props {
   onChanged: () => void; // something on the VM changed (finished pods deleted): reload the overview
   onRemoved: () => void;
 }
-
-type SortMode = "problems" | "name";
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -65,7 +63,17 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey,
   const onlyProblems = !!storedOnlyProblems; // older versions stored "1"/"0"
   const [chosenNamespace, setNamespace] = useState<string | null>(null); // null: not chosen, use the default
   const [search, setSearch] = useState("");
-  const [sort, setSort] = useState<SortMode>("problems");
+  const [storedSort, setSort] = usePersistent<SvcSortKey>("svcSort", "status"); // problems first
+  const sort = SVC_SORT_KEYS.includes(storedSort) ? storedSort : "status";
+  const [storedDir, setDir] = usePersistent<SortDir>("svcSortDir", "desc");
+  const dir = storedDir === "asc" ? "asc" : "desc";
+  const onSort = (k: SvcSortKey) => {
+    if (k === sort) setDir(dir === "asc" ? "desc" : "asc");
+    else {
+      setSort(k);
+      setDir(svcDefaultDir(k));
+    }
+  };
   const [podStatus, setPodStatus] = useState<StatusWord | null>(null);
   const [selected, setSelected] = useState<PodInfo | null>(null);
   const [vmAdviceOpen, setVmAdviceOpen] = useState(false);
@@ -119,12 +127,17 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey,
     const differs = (s: ServiceInfo) =>
       (vm.fleet_versions[s.id] && vm.fleet_versions[s.id] !== s.version) ||
       (vm.fleet_digests[s.id] && s.image_digest && vm.fleet_digests[s.id] !== s.image_digest);
+    // a real problem: not healthy, evicted pods, a failed image pull or a pod that is not healthy. A version (or build)
+    // that differs from most VMs is not one: it is often intended, and the Version column and Notes show it.
+    const problem = (s: ServiceInfo) =>
+      Math.max(SEVERITY[s.status], s.evicted_count ? 1 : 0, s.pods_pull_failed ? 2 : 0) > 0 || s.pods.some((p) => p.status !== "healthy");
+    // sorting by Status still puts a differing version just after the real problems
     const rank = (s: ServiceInfo) =>
       Math.max(SEVERITY[s.status], s.evicted_count ? 1 : 0, differs(s) ? 1 : 0, s.pods_pull_failed ? 2 : 0);
-    return vm.services
+    const shown = vm.services
       .filter((s) => !s.not_running) // scaled to 0: nothing of it runs, so it is not listed
       .filter((s) => !namespace || s.namespace === namespace)
-      .filter((s) => !onlyProblems || rank(s) > 0 || s.pods.some((p) => p.status !== "healthy"))
+      .filter((s) => !onlyProblems || problem(s))
       .filter((s) => !podStatus || s.pods.some((p) => podWord(p) === podStatus))
       .filter(
         (s) =>
@@ -134,14 +147,14 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey,
           s.images.some((i) => i.toLowerCase().includes(q)) ||
           s.image_digests.some((d) => d.includes(q)) ||
           s.pods.some((p) => p.name.toLowerCase().includes(q)),
-      )
-      .sort(
-        (a, b) =>
-          sort === "problems"
-            ? rank(b) - rank(a) || (nsOrder[b.namespace] ?? 0) - (nsOrder[a.namespace] ?? 0) || a.name.localeCompare(b.name)
-            : (nsOrder[b.namespace] ?? 0) - (nsOrder[a.namespace] ?? 0) || a.name.localeCompare(b.name),
       );
-  }, [vm, namespace, search, onlyProblems, podStatus, sort, nsOrder]);
+    // by Status, equally bad services keep the project's namespace (the one with the most services) first
+    const byStatus = (a: ServiceInfo, b: ServiceInfo) =>
+      (dir === "desc" ? rank(b) - rank(a) : rank(a) - rank(b)) ||
+      (nsOrder[b.namespace] ?? 0) - (nsOrder[a.namespace] ?? 0) ||
+      a.name.localeCompare(b.name);
+    return sort === "status" ? [...shown].sort(byStatus) : sortServices(shown, sort, dir, rank, vm.checked_at);
+  }, [vm, namespace, search, onlyProblems, podStatus, sort, dir, nsOrder]);
 
   if (detail.error) return <div className="error-box">Could not load VM: {detail.error}</div>;
   if (!vm) return <p className="muted pad">Loading…</p>;
@@ -344,10 +357,6 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey,
                   <option key={ns}>{ns}</option>
                 ))}
               </select>
-              <select className="select" value={sort} onChange={(e) => setSort(e.target.value as SortMode)} aria-label="Sort">
-                <option value="problems">Sort: problems first</option>
-                <option value="name">Sort: name</option>
-              </select>
             </div>
           </div>
           {deleteNote && (
@@ -369,6 +378,9 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey,
               onPodClick={setSelected}
               onlyProblems={onlyProblems}
               checkedAt={vm.checked_at}
+              sort={sort}
+              dir={dir}
+              onSort={onSort}
             />
           )}
           {services.length === 0 && (
