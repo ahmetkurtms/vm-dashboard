@@ -435,13 +435,15 @@ button.chip:hover { background: var(--surface-hover); }
 
 /* VM summary strip: pods, node, CPU, memory and version in one short row */
 .vm-strip { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 0; padding: 10px 16px; }
-.strip-item { display: flex; flex-direction: column; gap: 3px; padding: 0 22px; min-width: 0; }
+.strip-item { display: flex; flex-direction: column; gap: 3px; padding: 0 16px; min-width: 0; }
 .strip-item:first-child { padding-left: 4px; }
 .strip-item + .strip-item { border-left: 1px solid var(--hairline); }
 .strip-label { font-size: 12px; font-weight: 600; color: var(--ink-3); text-transform: uppercase; letter-spacing: 0.04em; }
 .strip-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; min-height: 30px; }
 .strip-total { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; margin-left: -4px; }
-.strip-meter { width: 270px; }
+/* CPU and memory start small and grow into the room left on the line, so the whole strip fits on one line */
+.strip-meter { flex: 1 1 150px; max-width: 280px; }
+.strip-meter .strip-row { flex-wrap: nowrap; }
 /* services on a different version than most VMs: a fold-out list, each service folds out its VMs per version */
 .strip-drift { flex-basis: 100%; margin: 2px 4px 0; padding-top: 9px; border-top: 1px solid var(--hairline); font-size: 13px; }
 .strip-drift summary { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; cursor: pointer; list-style: none; border-radius: 6px; }
@@ -461,8 +463,8 @@ button.chip:hover { background: var(--surface-hover); }
 .drift-groups li.here .drift-vms strong { color: var(--ink); }
 .strip-detail { font-size: 13px; color: var(--ink-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .strip-value { font-size: 14px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.strip-meter .mini-meter { flex: 1; }
-.strip-meter .mini-meter .bar { max-width: none; }
+.strip-meter .mini-meter { flex: 1; min-width: 0; }
+.strip-meter .mini-meter .bar { max-width: none; min-width: 24px; }
 .strip-row .conditions { gap: 4px 14px; }
 .pod-count {
   display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; margin: 0 -4px; border-radius: 6px;

@@ -1,5 +1,5 @@
 import { Ban, Check, X } from "lucide-react";
-import { age, bytes, cores, ver } from "../format";
+import { age, bytes, cores } from "../format";
 import type { StatusWord } from "../format";
 import type { VMDetail } from "../types";
 import { Donut, type Slice } from "./Donut";
@@ -37,7 +37,7 @@ function usedOf(used: string, total: string): string {
 
 /**
  * Everything about the VM in one row, so the services list starts high on the page:
- * pods by status (click one to filter the services), node conditions, CPU, memory and version.
+ * pods by status (click one to filter the services), node conditions, CPU, memory and ephemeral storage.
  * Less used facts (node name, roles, kubelet, OS, uptime) are in the tooltips.
  */
 export function VMStrip({ vm, podSlices, podStatus, onPodStatus }: Props) {
@@ -126,13 +126,6 @@ export function VMStrip({ vm, podSlices, podStatus, onPodStatus }: Props) {
         <span className="strip-label">Ephemeral storage</span>
         <div className="strip-row">
           <span className="strip-value">{gib(node.disk_capacity_bytes)}</span>
-        </div>
-      </div>
-
-      <div className="strip-item">
-        <span className="strip-label">Version</span>
-        <div className="strip-row">
-          <span className="version-tag">{ver(vm.main_version)}</span>
         </div>
       </div>
 
