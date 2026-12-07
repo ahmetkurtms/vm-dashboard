@@ -4,17 +4,6 @@ import type { Status, VMSummary } from "./types";
 export type SortKey = "status" | "name" | "cpu" | "memory" | "services" | "pods" | "issues" | "checked";
 export type SortDir = "asc" | "desc";
 
-export const SORT_LABEL: Record<SortKey, string> = {
-  status: "Status",
-  name: "Name",
-  cpu: "CPU",
-  memory: "Memory",
-  services: "Services",
-  pods: "Pods",
-  issues: "Issues",
-  checked: "Last checked",
-};
-
 /** Name sorts A→Z by default; everything else shows the biggest / worst first. */
 export const defaultDir = (k: SortKey): SortDir => (k === "name" ? "asc" : "desc");
 
