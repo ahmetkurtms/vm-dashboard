@@ -171,6 +171,111 @@ def test_navify_status(tmp_path, navify_url):
     assert FakeNavify.seen == []
 
 
+def test_pasted_token_is_kept_for_the_next_run(tmp_path, navify_url):
+    """A pasted token is saved next to the database, so a restarted app still uses it; removing it (or a token
+    Navify refuses, which the page removes) deletes the file. Demo data never reads or writes it."""
+    saved = tmp_path / "navify-token"
+    with _app(tmp_path, navify_url) as api:
+        api.post("/api/navify/token", json={"token": "Bearer good-token"})
+    assert saved.read_text(encoding="utf-8").strip() == "good-token"  # "Bearer " dropped
+    assert not list(tmp_path.glob(".navify-token*"))  # written in one step, no temporary file left
+
+    with _app(tmp_path, navify_url) as api:  # a new run
+        status = api.get("/api/navify/status")
+        assert status.json()["pasted_token"] is True and "good-token" not in status.text
+        r = api.post("/api/navify/edges", json={})
+        assert r.status_code == 200 and FakeNavify.seen[-1][2] == "Bearer good-token"
+
+    with _app(tmp_path, navify_url, demo=True) as api:
+        assert api.get("/api/navify/status").json()["pasted_token"] is False  # demo ignores it
+    assert saved.exists()  # and leaves it alone
+
+    with _app(tmp_path, navify_url) as api:
+        api.post("/api/navify/token", json={"token": None})
+        assert not saved.exists()
+    with _app(tmp_path, navify_url) as api:
+        assert api.get("/api/navify/status").json()["pasted_token"] is False
+
+
+def test_token_not_saved_with_an_in_memory_database(tmp_path, navify_url):
+    settings = Settings(kubeconfigs=[], db_path=":memory:", kubeconfig_dir=str(tmp_path / "kc"),
+                        request_timeout_seconds=2, navify_api_url=navify_url)
+    with TestClient(create_app(settings, start_scheduler=False)) as api:
+        api.post("/api/navify/token", json={"token": "good-token"})
+        assert api.get("/api/navify/status").json()["pasted_token"] is True
+    assert not list(tmp_path.rglob("*navify-token*"))
+
+
+def _jwt(exp: float) -> str:
+    """A token shaped like a JWT whose payload says when it expires (no real signature needed here)."""
+    import base64
+
+    def part(d):
+        return base64.urlsafe_b64encode(json.dumps(d).encode()).rstrip(b"=").decode()
+    return f"{part({'alg': 'none'})}.{part({'exp': exp, 'sub': 'me'})}.sig"
+
+
+def test_token_expiry_from_a_jwt():
+    from datetime import datetime, timezone
+
+    from app.navify import token_expiry
+    assert token_expiry(_jwt(2000000000)) == datetime.fromtimestamp(2000000000, timezone.utc)
+    assert token_expiry("na-cpapi-opaque-token") is None  # an opaque token says nothing
+    assert token_expiry("a.b.c") is None and token_expiry("x.!!!.y") is None  # not a JWT payload: no crash
+
+
+def test_token_state_follows_what_navify_says(tmp_path, navify_url):
+    """Accepted: ok, with when it was checked. Refused (expired or revoked): expired, on the status and on every
+    page (the overview), and the saved token is kept so this still shows after a restart. A new token starts over."""
+    with _app(tmp_path, navify_url) as api:
+        assert api.get("/api/overview").json()["navify_token"]["state"] == "none"
+        api.post("/api/navify/token", json={"token": "good-token"})
+        assert api.get("/api/navify/status").json()["token"]["state"] == "unchecked"
+        assert api.post("/api/navify/edges", json={}).status_code == 200
+        ok = api.get("/api/navify/status").json()["token"]
+        assert ok["state"] == "ok" and ok["checked_at"] and ok["message"] is None
+
+        api.post("/api/navify/token", json={"token": "expired-token"})  # Navify refuses it, as an expired one
+        assert api.post("/api/navify/edges", json={}).status_code == 401
+        for body in (api.get("/api/navify/status").json()["token"], api.get("/api/overview").json()["navify_token"]):
+            assert body["state"] == "expired" and "expired" in body["message"]
+        assert "expired-token" not in api.get("/api/overview").text
+    assert (tmp_path / "navify-token").read_text(encoding="utf-8").strip() == "expired-token"  # kept
+
+    with _app(tmp_path, navify_url) as api:  # after a restart it is unchecked until tried
+        assert api.get("/api/navify/status").json()["token"]["state"] == "unchecked"
+    with _app(tmp_path, navify_url, demo=True) as api:
+        assert api.get("/api/overview").json()["navify_token"] is None  # demo data has no token to warn about
+
+
+def test_check_token(tmp_path, navify_url):
+    """The periodic check: refused -> expired; accepted -> ok; a JWT past its exp -> expired without asking Navify;
+    Navify unreachable -> unchanged."""
+    import time
+
+    from app.navify import Navify
+    settings = Settings(kubeconfigs=[], db_path=":memory:", navify_api_url=navify_url, request_timeout_seconds=2)
+    n = Navify(settings)
+    assert n.check_token().state == "none"
+    n.set_token("bad")
+    assert n.check_token().state == "expired"
+    n.set_token("good-token")
+    assert n.check_token().state == "ok"
+
+    FakeNavify.seen = []
+    n.set_token(_jwt(time.time() - 60))
+    s = n.check_token()
+    assert s.state == "expired" and s.expires_at and "expired at" in s.message
+    assert FakeNavify.seen == []  # it said so itself: Navify was not asked
+    future = _jwt(time.time() + 3600)
+    n.set_token(future)
+    assert n.token_status().state == "unchecked" and n.token_status().expires_at  # known before any call
+
+    gone = Navify(Settings(kubeconfigs=[], db_path=":memory:", navify_api_url="http://127.0.0.1:1"))
+    gone.set_token("good-token")
+    assert gone.check_token().state == "unchecked"  # could not ask: nothing learned
+
+
 def test_navify_is_guarded(tmp_path, navify_url):
     with _app(tmp_path, navify_url) as api:
         evil = api.post("/api/navify/edges", json={}, headers={"Origin": "https://evil.example"})
