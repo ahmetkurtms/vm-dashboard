@@ -322,12 +322,13 @@ button.chip:hover { background: var(--surface-hover); }
 .vm-table td.mid .mini-meter .pct { width: 40px; }
 .vm-table th:first-child { border-top-left-radius: var(--radius); }
 .vm-table th:last-child { border-top-right-radius: var(--radius); }
-.vm-table th button {
+.vm-table th button, .svc-table th button {
   display: inline-flex; align-items: center; gap: 5px; border: none; background: none; padding: 0;
   cursor: pointer; color: inherit; font-weight: inherit; font-size: inherit;
 }
 .vm-table th button:hover, .vm-table th[aria-sort="ascending"] button, .vm-table th[aria-sort="descending"] button { color: var(--ink); }
-.vm-table th .sort-icon { color: var(--ink-3); }
+.svc-table th button:hover, .svc-table th[aria-sort="ascending"] button, .svc-table th[aria-sort="descending"] button { color: var(--ink); }
+.vm-table th .sort-icon, .svc-table th .sort-icon { color: var(--ink-3); }
 .vm-table td { padding: 8px 14px; border-bottom: 1px solid var(--hairline); vertical-align: middle; overflow-wrap: anywhere; }
 .vm-table tbody tr:last-child td { border-bottom: none; }
 .vm-table tbody tr { cursor: pointer; }
