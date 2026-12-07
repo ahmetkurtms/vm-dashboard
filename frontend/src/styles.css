@@ -523,7 +523,8 @@ button.chip:hover { background: var(--surface-hover); }
 .pod-rows tbody tr { cursor: pointer; }
 /* long kubectl words (CreateContainerConfigError) break rather than run under the next column */
 .pod-rows .badge { white-space: normal; overflow-wrap: anywhere; }
-.pod-rows .pod-why { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+/* at most 2 lines, ending in "…" (line-clamp needs overflow hidden); the whole text is in the cell's tooltip */
+.pod-rows .pod-why { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .pod-rows tbody tr:hover td { background: var(--surface-hover); }
 .pod-rows .pod-cell { display: flex; align-items: center; gap: 9px; padding-left: 42px; min-width: 0; font-weight: 600; }
 
