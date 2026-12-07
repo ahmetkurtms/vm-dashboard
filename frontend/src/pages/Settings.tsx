@@ -159,14 +159,14 @@ export function SettingsPage({ theme, setTheme, onSaved }: Props) {
             <div className="setting-rows">
               <div className="setting-row">
                 <div className="setting-text">
-                  <strong>Deleting finished pods</strong>
+                  <strong>Deleting pods</strong>
                   <span className="muted">
-                    The VM page can delete finished pods (evicted, succeeded or failed), for one service or the whole VM, as OpenLens can. It is the only change the dashboard makes on a cluster; turn it off to keep the dashboard read-only.
+                    The VM page can delete pods, as OpenLens can: finished ones (evicted, succeeded or failed) for one service or the whole VM, one chosen pod, or every pod of a namespace. It is the only change the dashboard makes on a cluster; turn it off to keep the dashboard read-only.
                     {view.demo && " With demo data nothing is really deleted."}
                   </span>
                 </div>
                 <Choice
-                  label="Deleting finished pods"
+                  label="Deleting pods"
                   value={draft.allow_deleting_evicted_pods ? 1 : 0}
                   options={[1, 0]}
                   format={(n) => (n ? "Allowed" : "Off")}
