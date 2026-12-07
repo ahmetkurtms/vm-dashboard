@@ -156,6 +156,21 @@ def test_errors(tmp_path, navify_url):
         assert r.status_code == 502 and "Could not reach Navify" in r.json()["detail"]
 
 
+def test_navify_status(tmp_path, navify_url):
+    """The Add VMs page asks whether a token is in use: yes or no, never the token, and nothing reaches Navify."""
+    with _app(tmp_path, navify_url) as api:
+        before = api.get("/api/navify/status").json()
+        assert before["pasted_token"] is False and before["available"] is True and before["api_url"] == navify_url
+        api.post("/api/navify/token", json={"token": "Bearer good-token"})
+        after = api.get("/api/navify/status")
+        assert after.json()["pasted_token"] is True and "good-token" not in after.text
+        api.post("/api/navify/token", json={"token": None})
+        assert api.get("/api/navify/status").json()["pasted_token"] is False
+    with _app(tmp_path, navify_url, demo=True) as api:
+        assert api.get("/api/navify/status").json()["available"] is False
+    assert FakeNavify.seen == []
+
+
 def test_navify_is_guarded(tmp_path, navify_url):
     with _app(tmp_path, navify_url) as api:
         evil = api.post("/api/navify/edges", json={}, headers={"Origin": "https://evil.example"})

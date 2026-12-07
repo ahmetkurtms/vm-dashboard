@@ -488,6 +488,17 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
             "pasted_token": navify.using_pasted_token,
         }
 
+    @app.get("/api/navify/status")
+    def navify_status() -> dict:
+        """Whether a token was pasted (the Add VMs page then lists the VMs right away), and where Navify is.
+        Says only yes or no about the token; the token itself never leaves the backend."""
+        return {
+            "pasted_token": navify.using_pasted_token,
+            "api_url": settings.navify_api_url,
+            "filters": settings.navify_name_filters,
+            "available": not demo and local_only,  # adding VMs works here at all
+        }
+
     @app.post("/api/navify/token")
     def navify_token(body: NavifyTokenIn, request: Request) -> dict:
         """Use a pasted token instead of signing in (kept in memory only); an empty token goes back to signing in."""
