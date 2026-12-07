@@ -1,4 +1,5 @@
-"""Deleting evicted pods: only pods that are still evicted, with the uid as a precondition; fake in demo mode."""
+"""Deleting pods: finished ones only if they are still finished, or any one pod / a namespace's pods; always with
+the uid as a precondition; fake in demo mode."""
 
 import json
 from types import SimpleNamespace
@@ -72,6 +73,27 @@ def test_only_still_evicted_pods_are_deleted(monkeypatch):
     assert core.deleted == [("ns", "evicted", "u1")]  # with the uid, so a newer pod of that name is safe
 
 
+def test_any_pod_is_deleted_when_no_kinds_are_given(monkeypatch):
+    core = FakeCore(
+        {
+            ("ns", "running"): _pod("u1", {"phase": "Running"}),
+            ("ns", "evicted"): _pod("u2", EVICTED),
+            ("ns", "guarded"): _pod("u3", {"phase": "Running"}),
+            ("hidden", "x"): _pod("u4", {"phase": "Running"}),
+        },
+        delete_errors={("ns", "guarded"): 429},
+    )
+    monkeypatch.setattr(podactions.client, "CoreV1Api", lambda api: core)
+    ref = SimpleNamespace(api_client=FakeApi)
+    results = podactions.delete_pods(ref, Settings(exclude_namespaces=["hidden"]),
+                                     [("ns", "running"), ("ns", "evicted"), ("ns", "guarded"), ("hidden", "x")], None)
+    assert [(r.name, r.outcome) for r in results] == [
+        ("running", "deleted"), ("evicted", "deleted"), ("guarded", "failed"), ("x", "skipped"),
+    ]
+    assert "disruption budget" in results[2].detail  # a PodDisruptionBudget refused the running pod
+    assert core.deleted == [("ns", "running", "u1"), ("ns", "evicted", "u2")]
+
+
 def _demo(tmp_path):
     settings = Settings(kubeconfigs=[], db_path=str(tmp_path / "d.db"), kubeconfig_dir=str(tmp_path / "kc"),
                         interval_minutes=60)
@@ -131,3 +153,49 @@ def test_demo_fleet_skips_pods_that_are_not_evicted(tmp_path):
     [r] = fleet.delete_evicted(ref, Settings(), [(running["namespace"], running["name"])])
     assert (r.outcome, r.detail) == ("skipped", "it is no longer finished")
     assert len(fleet._raw(ref.id, fleet.t0).pods) == len(raw.pods)
+
+
+def _pods(vm, ns=None):
+    return [(p["namespace"], p["name"]) for s in vm["services"] for p in s["pods"] if ns is None or p["namespace"] == ns]
+
+
+def test_demo_deletes_one_running_pod(tmp_path):
+    with _demo(tmp_path) as api:
+        url = _url(HEALTHY)
+        vm = api.get(url).json()
+        ns, name = next((p["namespace"], p["name"]) for s in vm["services"] for p in s["pods"] if p["phase"] == "Running")
+        assert api.post(f"{url}/delete-namespace-pods", json={"namespace": ns, "pod": "nope"}).status_code == 404
+        r = api.post(f"{url}/delete-namespace-pods", json={"namespace": ns, "pod": name}).json()
+        assert r["deleted"] == 1 and r["demo"] and [(x["name"], x["outcome"]) for x in r["results"]] == [(name, "deleted")]
+        left = _pods(api.get(url).json())
+        assert (ns, name) not in left and len(left) == len(_pods(vm)) - 1
+
+
+def test_demo_deletes_every_pod_of_a_namespace(tmp_path):
+    with _demo(tmp_path) as api:
+        url = _url(HEALTHY)
+        vm = api.get(url).json()
+        counts: dict[str, int] = {}
+        for ns, _ in _pods(vm):
+            counts[ns] = counts.get(ns, 0) + 1
+        ns = max(counts, key=counts.get)  # the namespace with the most pods
+        other = [p for p in _pods(vm) if p[0] != ns]
+        assert other  # pods of other namespaces, which must stay
+        r = api.post(f"{url}/delete-namespace-pods", json={"namespace": ns}).json()
+        assert sorted((x["namespace"], x["name"]) for x in r["results"]) == sorted(_pods(vm, ns))
+        assert r["deleted"] == counts[ns]
+        after = api.get(url).json()
+        assert _pods(after, ns) == [] and sorted(_pods(after)) == sorted(other)
+        # an empty namespace has nothing left to delete; other VMs are untouched
+        assert api.post(f"{url}/delete-namespace-pods", json={"namespace": ns}).json() == {"results": [], "deleted": 0, "demo": True}
+        assert _pods(api.get(_url(DISK_NOW)).json())
+
+
+def test_demo_namespace_pods_need_the_setting(tmp_path):
+    with _demo(tmp_path) as api:
+        url = _url(HEALTHY)
+        ns, name = _pods(api.get(url).json())[0]
+        assert api.put("/api/settings", json={"allow_deleting_evicted_pods": False}).status_code == 200
+        assert api.post(f"{url}/delete-namespace-pods", json={"namespace": ns}).status_code == 403
+        assert api.post(f"{url}/delete-namespace-pods", json={"namespace": ns, "pod": name}).status_code == 403
+        assert (ns, name) in _pods(api.get(url).json())

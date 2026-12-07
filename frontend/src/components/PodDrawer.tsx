@@ -1,4 +1,4 @@
-import { Check, Minus, X } from "lucide-react";
+import { Check, Minus, ScrollText, X } from "lucide-react";
 import { useEffect } from "react";
 import { IMAGE_LABEL, IMAGE_TONE, age, bytes, clockTime, cores, podText, podTone, shortDigest, ver } from "../format";
 import type { KubeEvent, PodInfo, ServiceInfo } from "../types";
@@ -14,12 +14,13 @@ interface Props {
   checkedAt: string | null; // the VM's last check: the age is measured then
   events: KubeEvent[]; // the VM's events: the panel lists this pod's
   onClose: () => void;
+  onLogs: () => void; // opens the pod's logs (and closes this panel)
 }
 
 /** Conditions in the order the kubelet goes through them. */
 const CONDITION_ORDER = ["PodScheduled", "PodReadyToStartContainers", "Initialized", "ContainersReady", "Ready"];
 
-export function PodDrawer({ pod, service, advice, adviceError, checkedAt, events, onClose }: Props) {
+export function PodDrawer({ pod, service, advice, adviceError, checkedAt, events, onClose, onLogs }: Props) {
   const podEvents = events.filter((e) => e.object_kind === "Pod" && e.object_name === pod.name && e.namespace === pod.namespace);
   const conditions = [...(pod.conditions ?? [])].sort(
     (a, b) => (CONDITION_ORDER.indexOf(a.type) + 1 || 99) - (CONDITION_ORDER.indexOf(b.type) + 1 || 99),
@@ -41,9 +42,14 @@ export function PodDrawer({ pod, service, advice, adviceError, checkedAt, events
             </div>
             <h2 className="drawer-title">{pod.name}</h2>
           </div>
-          <button className="btn ghost" onClick={onClose} aria-label="Close">
-            <X size={18} aria-hidden />
-          </button>
+          <div className="toolbar">
+            <button type="button" className="btn small-btn" onClick={onLogs} title="Open this pod's logs at the bottom of the page">
+              <ScrollText size={15} aria-hidden /> Logs
+            </button>
+            <button className="btn ghost" onClick={onClose} aria-label="Close">
+              <X size={18} aria-hidden />
+            </button>
+          </div>
         </header>
 
         <div className="drawer-status">

@@ -5,6 +5,7 @@ import type { Slice } from "../components/Donut";
 import { countFinished, DeletePods, finishedText, validKinds } from "../components/DeletePods";
 import { ChangesList, EventFilter, eventNamespace, NO_NAMESPACE, EventsList, EventTypeFilter, isEventType, matchesEventType, type EventType } from "../components/Lists";
 import { PodDrawer } from "../components/PodDrawer";
+import { PodLogs } from "../components/PodLogs";
 import { adviceForPod, flatten, podForAdvice, vmAdvice, VMAdviceDrawer } from "../components/Recommendations";
 import { ServiceList, sortServices, SVC_SORT_KEYS, svcDefaultDir, type SortDir, type SvcSortKey } from "../components/ServiceList";
 import { StatusBadge } from "../components/StatusBadge";
@@ -32,6 +33,14 @@ function kubeconfigExpiry(iso: string): string {
   if (Number.isNaN(m)) return "";
   if (m <= 0) return `kubeconfig expired ${timeAgo(iso)}`;
   return `kubeconfig expires in ${m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`}`;
+}
+
+/** What happens to a pod once it is deleted, for the "are you sure" (s: the service it belongs to). */
+function podFate(p: PodInfo, s: ServiceInfo | undefined): string {
+  if (finishedKind(p)) return "It has already stopped; this removes what is left of it.";
+  if (!s || s.kind === "Pod") return "Nothing manages it, so it is gone for good and not started again.";
+  if (s.kind === "StaticPod") return "It is a static pod: the node starts it again.";
+  return `It is stopped, and ${s.kind} ${s.name} starts a new pod in its place.`;
 }
 
 /** What a delete did, in one or two sentences: what was deleted, then what was not and why. */
@@ -76,18 +85,23 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey,
   };
   const [podStatus, setPodStatus] = useState<StatusWord | null>(null);
   const [selected, setSelected] = useState<PodInfo | null>(null);
+  const [logsPod, setLogsPod] = useState<PodInfo | null>(null); // the pod whose logs are open at the bottom
   const [vmAdviceOpen, setVmAdviceOpen] = useState(false);
   const [eventFilter, setEventFilter] = useState(""); // "" = all, else one namespace (eventNamespace)
   const [storedEventType, setEventType] = usePersistent<EventType>("eventType", "all");
   const eventType = isEventType(storedEventType) ? storedEventType : "all";
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
-  const [deleting, setDeleting] = useState<string | null>(null); // "" = the whole VM, else a service id
+  // what is being deleted: "" the whole VM's finished pods, a service id, "ns:<namespace>", "pod:<namespace>/<name>"
+  const [deleting, setDeleting] = useState<string | null>(null);
   // the kinds of finished pods ticked for deleting (the same for the VM and each service), remembered in the browser
   const [storedKinds, setDeleteKinds] = usePersistent<FinishedKind[]>("deleteKinds", FINISHED_KINDS);
   const deleteKinds = validKinds(storedKinds);
   const [deleteNote, setDeleteNote] = useState<{ tone: "ok" | "note" | "error"; text: string } | null>(null);
-  useEffect(() => setDeleteNote(null), [clusterId, node]);
+  useEffect(() => {
+    setDeleteNote(null);
+    setLogsPod(null);
+  }, [clusterId, node]);
 
   // ignore the previous VM's data while switching
   const vm = detail.data && detail.data.cluster_id === clusterId && (detail.data.node ?? "_") === node ? detail.data : null;
@@ -245,6 +259,46 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey,
     }
   }
 
+  // every pod of a namespace on this VM, whatever its state
+  const podsIn = (ns: string) => vm.services.filter((s) => s.namespace === ns).flatMap((s) => s.pods);
+
+  /** Deletes one pod, or every pod of a namespace on this VM (running ones too), after an "are you sure". */
+  async function deleteAnyPods(ns: string, pod: PodInfo | null) {
+    if (pod) {
+      const owner = vm!.services.find((s) => s.pods.some((p) => p.namespace === pod.namespace && p.name === pod.name));
+      if (!window.confirm(`Are you sure you want to delete pod ${pod.name} (${ns})?
+
+${podFate(pod, owner)}`)) return;
+    } else {
+      const n = podsIn(ns).length;
+      if (!n) return;
+      const msg =
+        `Are you sure you want to delete all ${plural(n, "pod")} in namespace ${ns} on ${vm!.name}?
+
+` +
+        "Running pods are deleted too. Pods of a Deployment, StatefulSet, DaemonSet or Job are started again; " +
+        "pods that nothing manages are gone for good.";
+      if (!window.confirm(msg)) return;
+    }
+    setDeleting(pod ? `pod:${pod.namespace}/${pod.name}` : `ns:${ns}`);
+    setDeleteNote(null);
+    try {
+      const r = await api.deleteNamespacePods(clusterId, node, ns, pod ? pod.name : null);
+      setDeleteNote(deleteSummary(r));
+      const same = (x: PodInfo | null) => !!pod && x?.namespace === pod.namespace && x.name === pod.name;
+      if (same(selected)) setSelected(null);
+      if (same(logsPod) || (!pod && logsPod?.namespace === ns)) setLogsPod(null);
+      await detail.reload();
+      changes.reload();
+      onChanged();
+    } catch (e) {
+      setDeleteNote({ tone: "error", text: `Could not delete the ${pod ? "pod" : "pods"}: ${e instanceof Error ? e.message : String(e)}` });
+    } finally {
+      setDeleting(null);
+    }
+  }
+  const nsPods = namespace ? podsIn(namespace).length : 0;
+
   return (
     <>
       <section className={`vm-header s-${vm.status}`}>
@@ -357,6 +411,22 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey,
                   <option key={ns}>{ns}</option>
                 ))}
               </select>
+              {vm.can_delete_evicted && (
+                <button
+                  type="button"
+                  className="btn small-btn danger"
+                  onClick={() => deleteAnyPods(namespace, null)}
+                  disabled={!namespace || !nsPods || deleting !== null}
+                  title={
+                    !namespace
+                      ? "Choose a namespace first"
+                      : `Delete every pod of ${namespace} on this VM, running ones too. Pods of a Deployment, StatefulSet... are started again.`
+                  }
+                >
+                  <Trash2 size={15} aria-hidden />
+                  {deleting === `ns:${namespace}` ? "Deleting…" : namespace ? `Delete all ${plural(nsPods, "pod")} in ${namespace}` : "Delete namespace pods"}
+                </button>
+              )}
             </div>
           </div>
           {deleteNote && (
@@ -369,13 +439,18 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey,
           )}
           {services.length > 0 && (
             <ServiceList
-              deletePods={vm.can_delete_evicted ? { kinds: deleteKinds, onKinds: setDeleteKinds, onDelete: deletePods, deleting } : undefined}
+              deletePods={
+                vm.can_delete_evicted
+                  ? { kinds: deleteKinds, onKinds: setDeleteKinds, onDelete: deletePods, onDeletePod: (p) => deleteAnyPods(p.namespace, p), deleting }
+                  : undefined
+              }
               services={services}
               fleetVersions={vm.fleet_versions}
               fleetDigests={vm.fleet_digests}
               adviceFor={adviceFor}
               onAdvice={openAdvice}
               onPodClick={setSelected}
+              onPodLogs={setLogsPod}
               onlyProblems={onlyProblems}
               checkedAt={vm.checked_at}
               sort={sort}
@@ -433,7 +508,14 @@ export function VMView({ clusterId, node, openPod, defaultNamespace, refreshKey,
           checkedAt={vm.checked_at}
           events={vm.events}
           onClose={() => setSelected(null)}
+          onLogs={() => {
+            setLogsPod(selected);
+            setSelected(null);
+          }}
         />
+      )}
+      {logsPod && (
+        <PodLogs key={`${logsPod.namespace}/${logsPod.name}`} clusterId={clusterId} node={node} pod={logsPod} onClose={() => setLogsPod(null)} />
       )}
     </>
   );

@@ -52,6 +52,7 @@ from .config import Settings
 from .health import utcnow
 from .models import ClusterSnapshot
 from .podactions import FinishedKind, PodDeleteResult, why_not
+from .podlogs import TAIL_LINES, LogLines, LogsError, line_time
 from .store import Store
 
 PROJECT = "autocu"
@@ -428,6 +429,47 @@ def _h(seed: str, n: int) -> str:
 def _n(seed: str, lo: int, hi: int) -> int:
     """A stable number in [lo, hi) for the seed."""
     return lo + int(hashlib.sha1(seed.encode()).hexdigest()[:8], 16) % (hi - lo)
+
+
+DEMO_LOG_STEP = 7  # seconds between two made-up log lines
+DEMO_MAX_LINES = 50_000
+
+_LOG_LINES = [
+    "INFO  [http-nio-8080-exec-{n}] c.r.n.web.HealthController - GET /actuator/health 200 ({ms} ms)",
+    "INFO  [scheduler-1] c.r.n.jobs.ResultSync - synced {k} results with the LIS in {ms} ms",
+    "DEBUG [pool-2-thread-{n}] c.z.hikari.pool.HikariPool - HikariPool-1 - stats (total={k}, active={n}, idle={i})",
+    "INFO  [http-nio-8080-exec-{n}] c.r.n.web.OrderController - POST /api/v1/orders 201 ({ms} ms)",
+    "INFO  [kafka-consumer-{n}] c.r.n.events.Listener - handled event instrument.status ({ms} ms)",
+    "WARN  [http-nio-8080-exec-{n}] c.r.n.web.OrderController - slow request: GET /api/v1/orders took {slow} ms",
+]
+
+
+def _demo_log(seed: str, container: str, start: datetime, end: datetime, crashed: bool) -> list[str]:
+    """A container's made-up log between start and end, one line every DEMO_LOG_STEP seconds, the same on every call;
+    a crashed run ends with an error and its stack trace."""
+    n = max(1, int((end - start).total_seconds() // DEMO_LOG_STEP) + 1)
+    first = max(0, n - DEMO_MAX_LINES - 1)
+    stamp = lambda t, i: t.strftime("%Y-%m-%dT%H:%M:%S.") + f"{random.Random(f'{seed}{i}ns').randrange(10**9):09d}Z"  # noqa: E731
+    out = []
+    if first == 0:
+        out.append(f"{stamp(start, -1)} INFO  [main] c.r.n.Application - Starting {container} using Java 17.0.9")
+    for i in range(first, n):
+        t = start + timedelta(seconds=i * DEMO_LOG_STEP)
+        rng = random.Random(f"{seed}{i}")
+        text = rng.choice(_LOG_LINES).format(n=rng.randint(1, 9), ms=rng.randint(2, 180), k=rng.randint(1, 40),
+                                             i=rng.randint(0, 9), slow=rng.randint(1200, 6000))
+        out.append(f"{stamp(t, i)} {text}")
+    if crashed:
+        t = stamp(end, n)
+        out += [f"{t} ERROR [main] c.r.n.Application - Application run failed",
+                f"{t} org.springframework.beans.factory.BeanCreationException: Error creating bean with name 'dataSource'",
+                f"{t} 	at org.springframework.beans.factory.support.AbstractBeanFactory.doGetBean(AbstractBeanFactory.java:332)",
+                f"{t} Caused by: java.net.ConnectException: Connection refused (autocu-pgsql-db-rw:5432)"]
+    return out
+
+
+def _parse_time(iso: str) -> datetime:
+    return datetime.fromisoformat(iso.replace("Z", "+00:00"))
 
 
 def _iso(t: datetime) -> str:
@@ -970,8 +1012,9 @@ class DemoFleet:
         return raw
 
     def delete_pods(self, ref: ClusterRef, settings: Settings, pods: list[tuple[str, str]],
-                    kinds: Collection[FinishedKind] = ("evicted",)) -> list[PodDeleteResult]:
-        """The demo's stand-in for podactions.delete_pods: same checks, but it only hides the pods."""
+                    kinds: Optional[Collection[FinishedKind]] = ("evicted",)) -> list[PodDeleteResult]:
+        """The demo's stand-in for podactions.delete_pods: same checks, but it only hides the pods (a running pod
+        is not started again either)."""
         raw = self._raw(ref.id, utcnow())  # raises Unreachable for a VM that is down, like a real cluster
         live = {(p["metadata"]["namespace"], p["metadata"]["name"]): p for p in raw.pods}
         excluded = set(settings.exclude_namespaces)
@@ -999,6 +1042,51 @@ class DemoFleet:
         return snap
 
     delete_evicted = delete_pods  # its first name, when only evicted pods could be deleted
+
+    def read_logs(self, ref: ClusterRef, settings: Settings, namespace: str, pod: str, container: Optional[str],
+                  tail_lines: Optional[int] = TAIL_LINES, previous: bool = False, after: Optional[str] = None) -> LogLines:
+        """The demo's stand-in for podlogs.read_logs: made-up lines, one every few seconds while a container runs,
+        and the errors a real cluster gives (a container that has not started, no previous run)."""
+        now = utcnow()
+        raw = self._raw(ref.id, now)  # raises Unreachable for a VM that is down
+        p = next((x for x in raw.pods if (x["metadata"]["namespace"], x["metadata"]["name"]) == (namespace, pod)), None)
+        if p is None:
+            raise LogsError(404, f'pods "{pod}" not found')
+        st = p["status"]
+        mains = st.get("containerStatuses") or []
+        statuses = (st.get("initContainerStatuses") or []) + mains
+        if not statuses:
+            why = "the pod was evicted" if st.get("reason") == "Evicted" else "PodInitializing"
+            raise LogsError(400, f'container in pod "{pod}" is not available: {why}')
+        cs = next((c for c in statuses if c["name"] == container), None) if container else (mains or statuses)[0]
+        if cs is None:
+            raise LogsError(400, f"container {container} is not valid for pod {pod}")
+        name, state = cs["name"], cs["state"]
+        started = _parse_time(p["metadata"]["creationTimestamp"]) + timedelta(seconds=30)
+        crashed = False
+        if previous:
+            if not cs.get("restartCount"):
+                raise LogsError(400, f'previous terminated container "{name}" in pod "{pod}" not found')
+            start, end, crashed = started, started + timedelta(minutes=3), True
+        elif "waiting" in state:
+            reason = state["waiting"].get("reason", "")
+            if not cs.get("restartCount") or reason in ("ContainerCreating", "ImagePullBackOff", "ErrImagePull"):
+                raise LogsError(400, f'container "{name}" in pod "{pod}" is waiting to start: {reason}')
+            # crashing: the kubelet gives the last run's lines
+            start, end, crashed = now - timedelta(minutes=2), now - timedelta(minutes=1), True
+        elif "terminated" in state:
+            term = state["terminated"]
+            end = _parse_time(term["finishedAt"]) if term.get("finishedAt") else started + timedelta(minutes=1)
+            start, crashed = min(started, end - timedelta(seconds=20)), term.get("exitCode", 0) != 0
+        else:
+            start, end = _parse_time(state["running"]["startedAt"]), now
+        lines = _demo_log(f"{namespace}/{pod}/{name}/{previous}", name, start, end, crashed)
+        if after:
+            last = line_time(after)
+            return LogLines(lines=[ln for ln in lines if last is None or (line_time(ln) or now) > last])
+        if tail_lines is None:
+            return LogLines(lines=lines[-DEMO_MAX_LINES:], truncated=len(lines) > DEMO_MAX_LINES)
+        return LogLines(lines=lines[-tail_lines:], more=len(lines) > tail_lines)
 
     def seed_history(self, store: Store, settings: Settings, hours: float = 24) -> None:
         """Fills the store with checks every interval over the past `hours`, as if the app had been running.

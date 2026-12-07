@@ -377,3 +377,10 @@ export interface SettingsView {
   read_only: { kubeconfigs: string[]; extra_path: string[]; kubeconfig_dir: string };
   saved?: boolean;
 }
+
+/** A pod's log lines, as /api/vms/.../pods/<ns>/<pod>/logs gives them: each starts with its RFC 3339 timestamp. */
+export interface LogLines {
+  lines: string[];
+  more: boolean; // as many lines as asked for came back: older ones may exist
+  truncated: boolean; // the whole log was cut (it is very big)
+}

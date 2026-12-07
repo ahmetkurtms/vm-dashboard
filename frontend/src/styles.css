@@ -754,3 +754,42 @@ button.chip:hover { background: var(--surface-hover); }
 
 /* a service's Deployment conditions / CronJob schedule, above its pods (as OpenLens shows them) */
 .svc-facts { display: flex; flex-wrap: wrap; gap: 6px 22px; padding: 10px 16px; border-bottom: 1px solid var(--hairline); color: var(--ink-2); }
+
+/* ---------------------------------------------------------------- pod logs, docked at the bottom as in OpenLens */
+.log-dock {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 15; display: flex; flex-direction: column; /* under the pod panel */
+  background: var(--surface); border-top: 1px solid var(--hairline); box-shadow: 0 -8px 24px rgba(10, 12, 16, 0.18);
+}
+.log-resize { position: absolute; top: -4px; left: 0; right: 0; height: 8px; cursor: ns-resize; z-index: 1; }
+.log-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap;
+  padding: 8px 12px 8px 16px; border-bottom: 1px solid var(--hairline);
+}
+.log-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.log-controls { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
+.log-controls .select { padding-top: 4px; padding-bottom: 4px; }
+.log-search .input { width: 200px; padding-top: 4px; padding-bottom: 4px; }
+.log-count { display: inline-flex; align-items: center; gap: 2px; }
+.log-count .btn { padding: 3px; }
+.log-download { position: relative; }
+.log-download > summary { list-style: none; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.log-download > summary::-webkit-details-marker { display: none; }
+.log-menu {
+  position: absolute; right: 0; top: calc(100% + 4px); z-index: 2; display: flex; flex-direction: column; min-width: 180px;
+  padding: 4px; background: var(--surface); border: 1px solid var(--hairline); border-radius: 8px; box-shadow: 0 8px 24px rgba(10, 12, 16, 0.2);
+}
+.log-menu .btn { justify-content: flex-start; padding: 6px 10px; white-space: nowrap; }
+.log-lines {
+  flex: 1; overflow: auto; padding: 6px 0 10px; background: var(--surface-2);
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12.5px; line-height: 1.5;
+}
+.log-line { padding: 0 16px; white-space: pre; color: var(--ink); }
+.log-lines.wrap-lines .log-line { white-space: pre-wrap; overflow-wrap: anywhere; }
+.log-line:hover { background: var(--surface-hover); }
+.log-line mark { background: color-mix(in srgb, var(--warning) 35%, transparent); color: inherit; border-radius: 2px; }
+.log-line mark.active { background: var(--warning); color: #000; }
+.log-note { display: flex; align-items: center; gap: 6px; margin: 0; padding: 4px 16px; color: var(--ink-3); font-family: var(--font); }
+.log-to-bottom { position: absolute; right: 24px; bottom: 16px; box-shadow: 0 4px 12px rgba(10, 12, 16, 0.25); }
+/* the pod row's buttons: logs, delete */
+.pod-rows td.pod-actions { padding: 4px 8px; text-align: right; white-space: nowrap; }
+.pod-rows td.pod-actions .btn { padding: 5px; }

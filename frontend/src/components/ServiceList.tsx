@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, ChevronsUpDown, ChevronUp } from "lucide-react";
+import { ChevronDown, ChevronRight, ChevronsUpDown, ChevronUp, Loader2, ScrollText, Trash2 } from "lucide-react";
 import { Fragment, type MouseEvent, useState } from "react";
 import { age, byName, clockTime, containerTone, finishedKind, IMAGE_LABEL, newestPod, podText, podTone, serviceWord, shortDigest, ver, WORD_TONE } from "../format";
 import type { FinishedKind, PodInfo, Recommendation, ServiceInfo, Status } from "../types";
@@ -13,17 +13,20 @@ interface Props {
   adviceFor: (s: ServiceInfo) => Recommendation | undefined;
   onAdvice: (s: ServiceInfo, advice: Recommendation) => void; // opens the side panel with that advice
   onPodClick: (pod: PodInfo) => void;
+  onPodLogs: (pod: PodInfo) => void; // opens the pod's logs
   onlyProblems: boolean;
   checkedAt: string | null; // the VM's last check: pod ages are measured then
   sort: SvcSortKey;
   dir: SortDir;
   onSort: (k: SvcSortKey) => void; // a column header was clicked
-  // set when the VM's finished pods (evicted, succeeded, failed) may be deleted
+  // set when the VM's pods may be deleted: the finished ones of a service, or any one pod
   deletePods?: {
     kinds: FinishedKind[]; // the kinds ticked (shared with the VM's own control)
     onKinds: (kinds: FinishedKind[]) => void;
     onDelete: (s: ServiceInfo) => void;
-    deleting: string | null; // the service whose pods are being deleted ("" = the whole VM)
+    onDeletePod: (p: PodInfo) => void; // one pod, whatever its state
+    // what is being deleted: "" the whole VM, a service id, "ns:<namespace>", or "pod:<namespace>/<name>"
+    deleting: string | null;
   };
 }
 
@@ -156,7 +159,7 @@ function Containers({ pods, onPodClick }: { pods: PodInfo[]; onPodClick: (pod: P
  * the status in Kubernetes words (Running, Pending, CrashLoopBackOff...). Click a row to see its pods; click a
  * pod or a container square for its details.
  */
-export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, onAdvice, onPodClick, onlyProblems, checkedAt, sort, dir, onSort, deletePods }: Props) {
+export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, onAdvice, onPodClick, onPodLogs, onlyProblems, checkedAt, sort, dir, onSort, deletePods }: Props) {
   const by = { sort, dir, onSort };
   const [open, setOpen] = useState<Set<string>>(new Set());
   const toggle = (id: string) =>
@@ -303,6 +306,7 @@ export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, 
                           <col style={{ width: 90 }} />
                           <col style={{ width: 130 }} />
                           <col style={{ width: 110 }} />
+                          <col style={{ width: deletePods ? 92 : 56 }} />
                         </colgroup>
                         <thead>
                           <tr>
@@ -315,6 +319,7 @@ export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, 
                             <th>Restarts</th>
                             <th>Version</th>
                             <th title="How old the pod was when the VM was last checked">Age</th>
+                            <th aria-label="Actions" />
                           </tr>
                         </thead>
                         <tbody>
@@ -352,26 +357,59 @@ export function ServiceList({ services, fleetVersions, fleetDigests, adviceFor, 
                                 <td className="muted tabular" title={p.created_at ? `Created ${clockTime(p.created_at)}` : undefined}>
                                   {age(p.created_at, checkedAt)}
                                 </td>
+                                <td className="pod-actions">
+                                  <button
+                                    type="button"
+                                    className="btn ghost"
+                                    title={`Logs of ${p.name}`}
+                                    aria-label={`Logs of pod ${p.name}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation(); // not the row's click: that opens the pod's details
+                                      onPodLogs(p);
+                                    }}
+                                  >
+                                    <ScrollText size={15} aria-hidden />
+                                  </button>
+                                  {deletePods && (
+                                    <button
+                                      type="button"
+                                      className="btn ghost danger"
+                                      title={`Delete pod ${p.name}`}
+                                      aria-label={`Delete pod ${p.name}`}
+                                      disabled={deletePods.deleting !== null}
+                                      onClick={(e) => {
+                                        e.stopPropagation(); // not the row's click: that opens the pod's details
+                                        deletePods.onDeletePod(p);
+                                      }}
+                                    >
+                                      {deletePods.deleting === `pod:${p.namespace}/${p.name}` ? (
+                                        <Loader2 size={15} className="spin" aria-hidden />
+                                      ) : (
+                                        <Trash2 size={15} aria-hidden />
+                                      )}
+                                    </button>
+                                  )}
+                                </td>
                               </tr>
                             );
                           })}
                           {pods.length === 0 && (
                             <tr>
-                              <td colSpan={7} className="faint">
+                              <td colSpan={8} className="faint">
                                 <span className="pod-cell">{s.pods.length ? "No problem pods." : "No pods."}</span>
                               </td>
                             </tr>
                           )}
                           {hidden > 0 && pods.length > 0 && (
                             <tr>
-                              <td colSpan={7} className="faint small">
+                              <td colSpan={8} className="faint small">
                                 <span className="pod-cell">+{hidden} healthy pod(s) hidden</span>
                               </td>
                             </tr>
                           )}
                           {deletePods && s.pods.some((p) => finishedKind(p) !== null) && (
                             <tr className="svc-delete-row">
-                              <td colSpan={7}>
+                              <td colSpan={8}>
                                 <span className="pod-cell">
                                   <DeletePods
                                     pods={s.pods}

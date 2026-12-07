@@ -2,8 +2,8 @@
 
 A small web app that shows the health of the VMs and Kubernetes clusters we run, without opening a
 Kubernetes desktop client. It reads ordinary kubeconfig files and runs a read-only check every
-15 minutes. The one thing it can change on a cluster is deleting finished pods (evicted, succeeded or failed), when you
-ask it to.
+15 minutes. The one thing it can change on a cluster is deleting pods (finished ones in bulk, one chosen pod, or
+every pod of a namespace), when you ask it to.
 
 - **Main page:** cluster health in one strip (click a status to filter), then every cluster in a sortable table:
   status, CPU/memory, its **Software Version** and **Language Pack Version** (the same `key_versions` as the VM
@@ -48,6 +48,15 @@ ask it to.
   - Click a pod for details: its version, image, pulled digest, pull status and policy, reason, message,
     containers, restarts, **QoS class**, its **conditions** (PodScheduled, Initialized, ContainersReady,
     Ready) and **its own events**.
+  - **Pod logs**, as OpenLens' Logs tab: the 📜 button at the end of a pod row (or **Logs** in the pod's details)
+    opens them in a panel at the bottom of the page (drag its top edge to resize). It shows the last 500 lines
+    of one container (pick it, init containers too), 500 more each time you scroll to the top, and new lines
+    every 5 seconds while it runs; **Newest** jumps back down. **Timestamps** shows the time Kubernetes stored
+    with each line (in your time zone), **Previous container** the run before the last restart (what a
+    crashing container printed), **Wrap** wraps long lines. Search (Ctrl+F; Enter / Shift+Enter for the
+    next / previous match) marks every match. **Download** saves the lines shown or the whole log (up to 20 MiB).
+    A container that has not started has no logs yet: the panel shows what Kubernetes says. With `--demo` the
+    lines are made up.
 - **What to do:** for each problem, the app suggests a fix, with commands ready to paste
   (see [Recommendations](#recommendations)).
 - **Settings page** (⚙ top right): theme, plus the `config.yaml` options as simple choices: check interval,
@@ -72,6 +81,13 @@ ask it to.
   pods are never touched. The VM is checked again right after, and the page says what was
   deleted and what was not (for example when your kubeconfig's user may not evict pods). With `--demo` nothing is really deleted: the pods
   are hidden until the app restarts. Turn it off with `allow_deleting_evicted_pods: false`.
+- **Delete a pod or a namespace's pods:** in a service's open row, the 🗑 at the end of each pod row deletes
+  that pod, whatever its state. With a namespace chosen above the services, **Delete all N pods in
+  *namespace*** deletes every pod of that namespace on this VM, running ones too (pods on other VMs of the
+  same cluster are not touched). This is a restart: pods of a Deployment, StatefulSet, DaemonSet or Job are
+  started again by it, while a pod that nothing manages is gone for good; the "Are you sure?" says which. The
+  namespace itself and everything else in it stay. They are removed with an Eviction too, so a
+  PodDisruptionBudget can refuse a running pod (the page says so). Same setting as above.
 - **History:** every check is kept in SQLite (`data/dashboard.db`) for 7 days; each VM page's recent changes
   come from it.
 
@@ -236,7 +252,7 @@ Copy `config.example.yaml` to `config.yaml`. Every setting is optional.
 | `usage_warning_percent` | 90 | A VM above this CPU or memory % is flagged |
 | `critical_namespaces` | `team-autocu` | Problems with pods in these namespaces make a VM Unhealthy; problems anywhere else only make it Warning. Empty: every namespace counts |
 | `evicted_unhealthy_count` | 10 | A VM with this many evicted pods or more in `critical_namespaces` is Unhealthy |
-| `allow_deleting_evicted_pods` | true | The VM page can delete finished pods: evicted, succeeded or failed (per service or the whole VM). `false` keeps the app read-only |
+| `allow_deleting_evicted_pods` | true | The VM page can delete pods: finished ones (evicted, succeeded or failed, per service or the whole VM), one chosen pod, or every pod of a namespace. `false` keeps the app read-only |
 | `navify_api_url` | `https://api.eu1-dev.anywhere.navify.com` | The Navify API used by **+ Add VM › From Navify** |
 | `navify_oidc_issuer_url`, `navify_oidc_client_id` | `…/auth`, `edge-k8s-api` | The login used to sign in to that API (through kubelogin) |
 | `navify_name_filters` | `ch-vm-`, `tr-ist-` | Only Navify edges whose name contains one of these are listed |
@@ -325,7 +341,7 @@ Add rules for your own services, change the steps, or link your runbooks. Change
 an edit breaks the file, the page shows the error and keeps using the last good version.
 
 Steps can also carry an `action` (id, runner, parameters). This is reserved for buttons that run a fix, such
-as starting an Azure DevOps maintenance pipeline. The app does not run actions yet (deleting finished pods has
+as starting an Azure DevOps maintenance pipeline. The app does not run actions yet (deleting pods has
 its own buttons on the VM page).
 
 ## Permissions
@@ -334,7 +350,9 @@ The check only reads (`get`/`list`): nodes, pods, events, ReplicaSets, Deploymen
 DaemonSets, Jobs and CronJobs, plus `metrics.k8s.io` for usage. If your user can't list something
 (for example cluster-wide events), that cluster shows a note and the rest still works.
 
-Deleting finished pods also needs `create` on `pods/eviction` in their namespace, the same permission OpenLens'
+Pod logs need `get` on `pods/log` in the pod's namespace, as in OpenLens; without it the logs panel says so.
+
+Deleting pods also needs `create` on `pods/eviction` in their namespace, the same permission OpenLens'
 **Remove** uses for pods (and `get` on pods, which the check already uses). Without it the page says which pods could not be deleted and why; nothing else is affected.
 
 ## Command line
@@ -356,7 +374,8 @@ cd frontend && npm run dev     # UI with hot reload on :5173, proxies /api to th
 |---|---|
 | `backend/app/clusters.py` | Finds kubeconfig contexts and builds API clients |
 | `backend/app/collector.py` | The read-only API calls |
-| `backend/app/podactions.py` | Deleting finished pods: evicted, succeeded, failed (the only write) |
+| `backend/app/podlogs.py` | Reading a pod's logs, as OpenLens' Logs tab |
+| `backend/app/podactions.py` | Deleting pods: finished ones, one pod, a namespace's (the only write) |
 | `backend/app/health.py` | Pure health rules (unit-tested) |
 | `backend/app/grouping.py` | Maps each pod to its owning workload |
 | `backend/app/store.py` | SQLite history and the change log |
