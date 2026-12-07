@@ -642,19 +642,13 @@ button.chip:hover { background: var(--surface-hover); }
 .table td { border-bottom: 1px solid var(--hairline); padding: 8px 10px; vertical-align: top; }
 .hint { margin-top: auto; }
 
-/* ---------- add VM dialog ---------- */
-.modal-backdrop { position: fixed; inset: 0; z-index: 30; background: rgba(10, 12, 16, 0.45); display: grid; place-items: start center; padding: 6vh 16px; overflow: auto; }
-.modal {
-  width: min(760px, 100%); background: var(--surface); border-radius: 14px; border: 1px solid var(--hairline);
-  box-shadow: var(--shadow-lg); padding: 24px 28px; display: flex; flex-direction: column; gap: 16px;
-}
-.modal-title { font-size: 16px; font-weight: 600; }
-.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--hairline); }
-.tab {
-  font-weight: 600; cursor: pointer; background: none; color: var(--ink-2); font-size: 14px;
-  border: none; border-bottom: 2px solid transparent; padding: 8px 14px; margin-bottom: -1px;
-}
-.tab.active { color: var(--accent-ink); border-bottom-color: var(--accent); }
+/* ---------- adding a kubeconfig (upload or paste) ---------- */
+.kc-add { display: flex; flex-direction: column; gap: 12px; }
+.kc-add .segmented { align-self: flex-start; }
+.kc-foot { display: flex; align-items: center; justify-content: flex-end; gap: 12px; flex-wrap: wrap; }
+.kc-foot > .muted { margin-right: auto; }
+.dropzone.disabled { cursor: not-allowed; opacity: 0.6; }
+.dropzone.disabled:hover { border-color: var(--hairline-strong); background: var(--surface-2); }
 .dropzone {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; text-align: center;
   min-height: 140px; padding: 18px; cursor: pointer; border-radius: 12px;
@@ -673,12 +667,8 @@ button.chip:hover { background: var(--surface-hover); }
   border: 1px solid var(--hairline-strong); background: var(--surface); color: var(--ink);
 }
 .field input:disabled { opacity: 0.6; }
-.modal-foot { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
-.foot-note { margin-right: auto; }
 
 /* ---------- add from Navify ---------- */
-.navify-start { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 6px 0; }
-.navify-start p { margin: 0; }
 .navify-list {
   display: flex; flex-direction: column; max-height: 360px; overflow-y: auto;
   border: 1px solid var(--hairline); border-radius: 12px; background: var(--surface);
@@ -695,10 +685,78 @@ button.chip:hover { background: var(--surface-hover); }
 .navify-all { position: sticky; top: 0; z-index: 1; background: var(--surface-2); font-weight: 600; color: var(--ink-2); }
 .navify-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .navify-empty { padding: 20px; text-align: center; }
-.navify-token { display: flex; flex-direction: column; align-items: flex-start; }
-.navify-token-form { display: flex; flex-direction: column; gap: 10px; width: 100%; }
 .navify-jobs { max-height: 360px; overflow-y: auto; }
 .navify-jobs .list-main { min-width: 0; flex: 1; }
+
+/* ---------- Add VMs page: a short welcome, then the steps ---------- */
+.add-page { width: min(880px, 100%); margin: 8px auto 0; display: flex; flex-direction: column; gap: 16px; }
+.add-hero { display: flex; align-items: center; gap: 18px; padding: 8px 4px 4px; }
+.add-hero h1 { font-size: 28px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.15; }
+.add-hero p { margin: 6px 0 0; color: var(--ink-2); font-size: 14px; max-width: 640px; }
+.add-hero-go { margin-left: auto; flex: none; }
+.add-hero-mark {
+  display: grid; place-items: center; flex: none; width: 56px; height: 56px; border-radius: 14px;
+  background: var(--accent); color: #fff; box-shadow: 0 8px 24px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.add-step { display: flex; flex-direction: column; gap: 14px; padding: 18px 22px; }
+.step-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.step-head > .toolbar { margin-left: auto; }
+.step-head > .badge { margin-left: auto; }
+.step-title { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.step-title h2 { font-size: 16px; font-weight: 600; }
+.step-num {
+  display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 50%;
+  background: var(--accent-soft); color: var(--accent-ink); font-size: 14px; font-weight: 700;
+}
+.add-step.done .step-num { background: var(--healthy); color: #fff; }
+.step-num.alt { background: var(--surface-2); color: var(--ink-2); border: 1px solid var(--hairline); }
+.step-body { display: flex; flex-direction: column; gap: 12px; padding-left: 42px; }
+.step-body > p { margin: 0; display: inline-flex; align-items: center; gap: 8px; }
+.connect-form { max-width: 520px; }
+.connect-done { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
+.connect-done > .muted { display: inline-flex; align-items: center; gap: 6px; }
+.signin-btn { align-self: flex-start; gap: 8px; }
+.soon {
+  font-size: 12px; font-weight: 600; padding: 1px 7px; border-radius: 999px;
+  background: var(--surface-2); color: var(--ink-3); border: 1px solid var(--hairline);
+}
+.or-line { display: flex; align-items: center; gap: 12px; color: var(--ink-3); font-size: 13px; }
+.or-line::before, .or-line::after { content: ""; flex: 1; height: 1px; background: var(--hairline); }
+.or-line::before { flex: 0 0 24px; }
+.add-jobs { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--hairline); padding-top: 12px; }
+.add-jobs-head { display: flex; align-items: baseline; gap: 4px 12px; flex-wrap: wrap; }
+.add-jobs-head .btn.link { margin-left: auto; }
+.add-tip { text-align: center; margin: 0; }
+.add-step.expired .step-num { background: var(--unhealthy); color: #fff; }
+
+/* the Navify token expired (or expires within a day): on every page, under the top bar */
+.token-banner {
+  display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap;
+  padding: 8px 28px; font-size: 13px; border-bottom: 1px solid var(--hairline);
+}
+.token-banner.is-expired { color: var(--unhealthy-ink); background: color-mix(in srgb, var(--unhealthy) 10%, var(--surface)); }
+.token-banner.is-soon { color: var(--warning-ink); background: color-mix(in srgb, var(--warning) 10%, var(--surface)); }
+.token-banner strong { font-weight: 600; }
+.token-banner .btn { color: var(--ink); }
+
+/* ---------- the opening, once per tab: mark, name, a filling line, then a fade ---------- */
+.intro {
+  position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 6px; background: var(--bg); cursor: pointer; transition: opacity 0.3s ease;
+}
+.intro.leaving { opacity: 0; pointer-events: none; }
+.intro-mark {
+  display: grid; place-items: center; width: 64px; height: 64px; border-radius: 16px; margin-bottom: 12px;
+  background: var(--accent); color: #fff; box-shadow: 0 10px 30px color-mix(in srgb, var(--accent) 35%, transparent);
+  animation: intro-pop 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.intro-name { font-size: 28px; font-weight: 700; letter-spacing: -0.01em; animation: intro-rise 0.5s 0.12s ease-out both; }
+.intro-sub { font-size: 14px; color: var(--ink-2); animation: intro-rise 0.5s 0.22s ease-out both; }
+.intro-bar { width: 140px; height: 3px; margin-top: 18px; border-radius: 3px; background: var(--track); overflow: hidden; animation: intro-rise 0.4s 0.3s both; }
+.intro-bar > span { display: block; height: 100%; background: var(--accent); transform-origin: left; animation: intro-fill 0.8s 0.3s cubic-bezier(0.4, 0, 0.2, 1) both; }
+@keyframes intro-pop { from { opacity: 0; transform: scale(0.7); } to { opacity: 1; transform: scale(1); } }
+@keyframes intro-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes intro-fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 
 /* ---------- responsive ---------- */
 @media (max-width: 1200px) {

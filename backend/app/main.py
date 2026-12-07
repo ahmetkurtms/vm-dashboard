@@ -127,7 +127,10 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
             monitor.start()
             if renewer:
                 renewer.start()  # renews kubeconfigs that are already too old right away, then keeps watching
+            if not demo:
+                navify.start_watching()  # is the saved Navify token still good? now, then every 15 minutes
         yield
+        navify.stop_watching()
         if renewer:
             renewer.stop()
         monitor.stop()
@@ -227,6 +230,8 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
             "next_run_at": monitor.next_run_at,
             "running": monitor.running,
             "kubeconfig_sources": [] if demo else settings.kubeconfigs,
+            # whether the pasted Navify token still works: every page warns when it has expired
+            "navify_token": None if demo else navify.token_status().model_dump(),
             "vms": [vm.model_dump(exclude=DETAIL_ONLY) for vm in all_vms()],
         }
 
@@ -463,7 +468,7 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
 
     # ---- adding VMs from Navify
 
-    navify = Navify(settings)
+    navify = Navify(settings, remember=not demo)  # demo data never reads or writes the saved token
     save_lock = threading.Lock()  # one kubeconfig saved (and the VM list rebuilt) at a time
 
     def known_vm_names() -> set[str]:
@@ -488,9 +493,22 @@ def create_app(settings: Optional[Settings] = None, start_scheduler: bool = True
             "pasted_token": navify.using_pasted_token,
         }
 
+    @app.get("/api/navify/status")
+    def navify_status() -> dict:
+        """Whether a token is in use, pasted now or saved by an earlier run (the Add VMs page then lists the VMs
+        right away), and where Navify is. Says only yes or no about the token; the token never leaves the backend."""
+        return {
+            "pasted_token": navify.using_pasted_token,
+            "token": navify.token_status().model_dump(),  # still accepted? expires when? (never the token)
+            "api_url": settings.navify_api_url,
+            "filters": settings.navify_name_filters,
+            "available": not demo and local_only,  # adding VMs works here at all
+        }
+
     @app.post("/api/navify/token")
     def navify_token(body: NavifyTokenIn, request: Request) -> dict:
-        """Use a pasted token instead of signing in (kept in memory only); an empty token goes back to signing in."""
+        """Use a pasted token instead of signing in (saved in data/ for the next run); an empty token removes it
+        and goes back to signing in."""
         _kubeconfig_guard(request)
         navify.set_token(body.token)
         return {"pasted_token": navify.using_pasted_token}
