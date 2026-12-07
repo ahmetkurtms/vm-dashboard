@@ -64,7 +64,10 @@ every pod of a namespace), when you ask it to.
   history length, warning thresholds, timeouts, namespaces to hide and VM display names. Changes apply right
   away (no restart) and are written into `config.yaml`, keeping its comments. Kubeconfig paths and
   `extra_path` are shown but can only be changed in the file, because they decide which login programs run.
-- **Add VM:** pick VMs from Navify's list of edge clusters, or upload or paste a kubeconfig.
+- **Add VM:** a page of its own (and the first page while there are no VMs): connect to Navify with an API
+  token, pick VMs from its list of edge clusters, or upload or paste a kubeconfig. When the app is opened in
+  a new tab, a short opening (about 1.4 s, click to skip) shows once; it is left out when the system asks for
+  less motion.
 - **Remove VM:** on a VM's page, **Remove VM** deletes its kubeconfig from `kubeconfigs/` and its history.
   On the main page, tick one or more clusters (the rows are numbered) and press **Remove**; the confirmation
   names every cluster that goes, including others from the same kubeconfig file. Clusters from a kubeconfig
@@ -125,9 +128,9 @@ It runs locally and listens on `127.0.0.1` only. Kubeconfig contents never leave
 1. Double-click `start.bat`, or run it from a terminal. The first run creates the Python
    environment and builds the UI. When a `git pull` changes the UI, the next start rebuilds it by itself.
 2. Open http://127.0.0.1:8000.
-3. Click **+ Add VM**. On **From Navify**, sign in, tick the VMs you want and click **Add**. Or, on the
-   other tabs, upload a kubeconfig file or paste its text. The app saves each kubeconfig and checks those
-   VMs right away.
+3. The first time, the app opens on **Welcome to VM Dashboard** (later: **+ Add VM**). Paste a Navify API
+   token and click **Connect**, tick the VMs you want and click **Add**. Or, under **Have a kubeconfig?**,
+   upload a kubeconfig file or paste its text. The app saves each kubeconfig and checks those VMs right away.
 
 The first check runs at startup. After that it runs every 15 minutes, or whenever you press
 **Check all VMs now** / **Check this VM now**.
@@ -155,8 +158,10 @@ project was downloaded as a ZIP), right-click it and choose **Open** once. If it
 
 ## Adding VMs
 
-- **From Navify:** **+ Add VM › From Navify** lists the VMs (edge clusters) in Navify. See below.
-- **From a kubeconfig:** **+ Add VM › Upload file / Paste text**. Each context in the kubeconfig becomes one
+- **From Navify:** **+ Add VM** (step 1 *Connect to Navify*, step 2 *Pick VMs*) lists the VMs (edge clusters)
+  in Navify. See below.
+- **From a kubeconfig:** **+ Add VM › Have a kubeconfig?** (upload a file or paste its text). Each context in
+  the kubeconfig becomes one
   VM. If the kubeconfig has a single context, you can give the VM a display name.
 - **By hand:** drop kubeconfig files into the `kubeconfigs/` folder. New files are picked up at the
   next check.
@@ -166,24 +171,24 @@ delete its file from that folder.
 
 ### From Navify
 
-1. Click **Sign in and list VMs**. The app asks Navify (`GET /edges`) for its edge clusters and lists those
-   whose name contains `ch-vm-` or `tr-ist-` (`navify_name_filters`). VMs already on the dashboard are
-   marked *already added*.
+1. Paste a Control Plane API token (`na-cpapi-…`, from the Control Plane Console: **Tokens > Create Token**)
+   and click **Connect**. The app asks Navify (`GET /edges`) for its edge clusters and lists those whose name
+   contains `ch-vm-` or `tr-ist-` (`navify_name_filters`). VMs already on the dashboard are marked *already
+   added*. If Navify refuses the token, the page says so and asks for another one.
 2. Tick the VMs to add (or **Select all**), then click **Add**. For each one the app downloads its
    kubeconfig (`GET /edges/{id}/kubeconfig?m2m=false&wait=true`), saves it in `kubeconfigs/` under the VM's
    name, and checks it. Navify builds each kubeconfig on request, so this can take a few minutes. It runs
-   in the background: you can close the dialog (or reload the page) and keep working. Each VM shows up on the
-   dashboard as soon as it is saved, and **Adding N VMs…** in the top bar reopens the progress. Up to 3 VMs
-   are fetched at the same time; a failed one can be retried from there.
+   in the background: you can leave the page (or reload it) and keep working. Each VM shows up on the
+   dashboard as soon as it is saved, and **Adding N VMs…** in the top bar brings back the progress. Up to 3
+   VMs are fetched at the same time; a failed one can be retried from there.
 
-Signing in uses kubelogin, the same login as the VMs' kubeconfigs: the app runs
-`kubectl oidc-login get-token` with Navify's issuer and client id (`navify_oidc_issuer_url`,
-`navify_oidc_client_id`). The first time, a browser window opens for you to log in. After that the saved
-login is reused, so kubectl and kubelogin must be installed (see [Requirements](#requirements)).
+The token is kept in the app's memory only. It is never saved to disk, it is only sent to the Navify API, and
+it is forgotten when the app stops; until then the page stays connected (**Use another token** changes it).
+**Sign in with Navify** (with your Navify account instead of a token) is shown but not available yet.
 
-If Navify refuses that token, click **Use a token instead** and paste a Control Plane API token
-(`na-cpapi-…`, from the Control Plane Console: **Tokens > Create Token**). A pasted token is kept in the app's memory only. It is never saved to disk, it is only
-sent to the Navify API, and it is forgotten when the app stops.
+Without a pasted token, the app's own calls to Navify (renewing kubeconfigs, below) sign in with kubelogin, the
+same login as the VMs' kubeconfigs: the app runs `kubectl oidc-login get-token` with Navify's issuer and
+client id (`navify_oidc_issuer_url`, `navify_oidc_client_id`).
 
 ### Kubeconfig renewal
 
@@ -207,8 +212,8 @@ file, and that VM is then checked again. Otherwise the file is left alone and th
 later.
 
 The VM page shows when the kubeconfig expires. It also says so if a renewal fails, for example because you are
-not signed in or the kubeconfig names no Navify edge; the app then tries again later. Renewal uses the same
-Navify sign-in as **+ Add VM › From Navify**.
+not signed in or the kubeconfig names no Navify edge; the app then tries again later. Renewal uses the token
+pasted on **+ Add VM** while the app runs, else kubelogin.
 
 Things to know about adding from the browser:
 
@@ -254,7 +259,7 @@ Copy `config.example.yaml` to `config.yaml`. Every setting is optional.
 | `critical_namespaces` | `team-autocu` | Problems with pods in these namespaces make a VM Unhealthy; problems anywhere else only make it Warning. Empty: every namespace counts |
 | `evicted_unhealthy_count` | 10 | A VM with this many evicted pods or more in `critical_namespaces` is Unhealthy |
 | `allow_deleting_evicted_pods` | true | The VM page can delete pods: finished ones (evicted, succeeded or failed, per service or the whole VM), one chosen pod, or every pod of a namespace. `false` keeps the app read-only |
-| `navify_api_url` | `https://api.eu1-dev.anywhere.navify.com` | The Navify API used by **+ Add VM › From Navify** |
+| `navify_api_url` | `https://api.eu1-dev.anywhere.navify.com` | The Navify API used by **+ Add VM** |
 | `navify_oidc_issuer_url`, `navify_oidc_client_id` | `…/auth`, `edge-k8s-api` | The login used to sign in to that API (through kubelogin) |
 | `navify_name_filters` | `ch-vm-`, `tr-ist-` | Only Navify edges whose name contains one of these are listed |
 | `navify_timeout_seconds` | 600 | How long to wait for Navify to build one kubeconfig |
@@ -382,4 +387,4 @@ cd frontend && npm run dev     # UI with hot reload on :5173, proxies /api to th
 | `backend/app/store.py` | SQLite history and the change log |
 | `backend/app/scheduler.py` | The 15-minute job |
 | `backend/app/main.py` | The API, which also serves `frontend/dist` |
-| `backend/app/navify.py` | Lists Navify edges and downloads their kubeconfigs (+ Add VM › From Navify) |
+| `backend/app/navify.py` | Lists Navify edges and downloads their kubeconfigs (+ Add VM) |
